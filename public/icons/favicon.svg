@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#1f4d3a"/>
+  <g transform="translate(256 262)">
+    <!-- hộp hàng -->
+    <path d="M0 -150 L130 -85 L130 75 L0 140 L-130 75 L-130 -85 Z" fill="#f4f1ea"/>
+    <path d="M0 -150 L130 -85 L0 -20 L-130 -85 Z" fill="#ffffff"/>
+    <path d="M0 -20 L0 140" stroke="#1f4d3a" stroke-width="10" opacity="0.18"/>
+    <path d="M-65 -117.5 L65 -52.5 L65 -10 L40 2 L40 -40 L-90 -105 Z" fill="#e0a64a"/>
+    <!-- dấu tích -->
+    <circle cx="78" cy="78" r="66" fill="#e0a64a" stroke="#1f4d3a" stroke-width="12"/>
+    <path d="M48 78 L70 100 L110 58" fill="none" stroke="#1f4d3a" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
