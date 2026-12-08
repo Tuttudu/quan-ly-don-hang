@@ -5,7 +5,18 @@
 //
 // Ví dụ khi có version 2:
 //   2: (data) => ({ ...data, products: data.products.map(p => ({ ...p, barcode: '' })) }),
-export const MIGRATIONS = {};
+export const MIGRATIONS = {
+  // v2: mọi dòng đơn cũ đều là hàng lấy từ kho → ghi rõ nguồn hàng và nguồn giá vốn.
+  2: (data) => ({
+    ...data,
+    orderItems: (data.orderItems || []).map((i) => ({
+      ...i,
+      source: i.source || 'stock',
+      costSource: i.costSource || (i.source === 'proxy' ? 'estimate' : 'stock'),
+      shipmentItemId: i.shipmentItemId ?? null,
+    })),
+  }),
+};
 
 export function applyMigrations(data, fromVersion, toVersion) {
   let out = data;

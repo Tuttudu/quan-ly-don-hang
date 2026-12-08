@@ -1,8 +1,9 @@
 <script>
-  let { value = $bindable(1), min = 1, max = Infinity } = $props();
+  let { value = $bindable(1), min = 1, max = Infinity, onchange = null } = $props();
   function set(v) {
     const n = Math.floor(Number(v));
     value = Number.isFinite(n) ? Math.min(Math.max(n, min), max) : min;
+    onchange?.(value);
   }
 </script>
 

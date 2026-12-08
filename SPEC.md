@@ -47,7 +47,27 @@ sản phẩm, số lượng còn, **giá vốn mỗi đơn vị (VND)**, nguồn
 `Mới` → `Đã cọc` → `Đã đặt mua` (đã gắn vào chuyến) → `Đang về` (theo chuyến) → `Đã về` → `Đã giao` → `Hoàn tất` (đã thu đủ tiền)
 
 - Khi chuyến đổi trạng thái thì mọi đơn trong chuyến **tự đổi theo** (bấm một lần).
-- Màn hình chuyến có nút "Gắn đơn": chọn các đơn mua hộ đang `Đã cọc`/`Mới` chưa có chuyến.
+- Màn hình chuyến có nút "Gắn đơn": chọn các đơn mua hộ **chưa có chuyến** — xem mục 4a (gồm cả đơn đã ở `Đã đặt mua`/`Đang về`/`Đã về`).
+
+### 4a. Tạo đơn mua hộ trước khi có chuyến (đã làm, trước giai đoạn 2)
+- Mỗi dòng đơn có nguồn `Lấy từ kho` (trừ kho FIFO ngay) hoặc `Mua hộ`. Đơn có ít nhất một dòng mua hộ là đơn mua hộ.
+  Hết hàng → tự Mua hộ; thiếu → hỏi "Lấy N từ kho + mua hộ M?" và tách 2 dòng.
+- Dòng mua hộ lưu cố định lúc tạo: `estUsdCents`, `estRate` (tỷ giá mặc định), `estShipPerKg` (phí ship ước tính/kg trong Cài đặt),
+  `estWeightGrams`; giá vốn tạm tính `estUnitCost` = USD × tỷ giá + cân nặng × phí ship/kg (thiếu cân nặng → "chưa tính ship").
+  Chỉ tính lại khi sửa dòng hàng của đơn (được sửa khi đơn còn `Mới`/`Đã cọc`).
+- `Mới` ↔ `Đã cọc` tự chuyển theo việc đơn có tiền khách trả hay không. Các bước sau tự bấm.
+- Khi chuyển `Đã về` có thể nhập giá vốn thật từng dòng mua hộ → `costSource = 'manual'`, `actualUnitCost`. Sửa lại được sau đó.
+- `costSource` của dòng đơn: `stock` (từ lô) · `estimate` (tạm tính) · `manual` (nhập tay) · `shipment` (theo chuyến — giai đoạn 2).
+- Danh sách đơn có bộ lọc "Mua hộ chưa đặt mua", copy danh sách cần mua gộp theo sản phẩm (kèm tổng USD ước tính),
+  và đánh dấu nhiều đơn "Đã đặt mua" (có ô tích để bỏ đơn chưa mua được).
+
+**Ràng buộc cho giai đoạn 2 (Gắn đơn vào chuyến):**
+1. Đơn chưa gắn chuyến nhận biết bằng dòng mua hộ có `shipmentItemId = null`, **không dựa vào trạng thái**. Màn "Gắn đơn" phải gắn được
+   cả đơn ở `Mới`, `Đã cọc`, `Đã đặt mua`, `Đang về`, `Đã về`.
+2. Khi gắn đơn hoặc tính lại giá vốn theo chuyến (sửa tỷ giá/phí ship): **không ghi đè** dòng có `costSource = 'manual'`
+   (dùng `canOverwriteCost(item)` trong `orders.js`). Chỉ hiện thêm giá theo chuyến để so, có nút "Dùng giá chuyến" nếu muốn.
+3. Khi chuyến đổi trạng thái, đơn chỉ được kéo **tiến lên**, không kéo lùi (đơn đã `Đã về` mà chuyến còn `Đang về` thì giữ nguyên).
+4. Gắn đơn đang `Mới`/`Đã cọc` vào chuyến → chuyển `Đã đặt mua`.
 
 ### Đơn hàng sẵn
 `Mới` → `Đã giao` → `Hoàn tất`

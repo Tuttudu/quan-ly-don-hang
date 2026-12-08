@@ -3,7 +3,7 @@
 App cá nhân để quản lý khách hàng, đơn hàng, kho theo lô, tiền cọc và công nợ.
 App chạy hoàn toàn trên điện thoại, **không có máy chủ**. Dữ liệu nằm trong bộ nhớ của trình duyệt (IndexedDB) trên chính máy bạn.
 
-> Yêu cầu chi tiết xem [SPEC.md](SPEC.md). Hiện đã xong **giai đoạn 1**.
+> Yêu cầu chi tiết xem [SPEC.md](SPEC.md). Hiện đã xong **giai đoạn 1** và phần **tạo đơn mua hộ** (chưa có chuyến hàng).
 
 ---
 
@@ -26,12 +26,13 @@ App chạy hoàn toàn trên điện thoại, **không có máy chủ**. Dữ li
 | Khách hàng | Tên, SĐT (bấm để gọi), link Facebook/Zalo, địa chỉ, ghi chú. Thêm khách ngay khi đang tạo đơn |
 | Kho theo lô | Nhập lô với giá vốn và hạn dùng (chọn tháng/năm, ngày tự lấy cuối tháng). Bán theo **FIFO** (lô cũ trước), có thể chọn lô khác. Điều chỉnh khi hàng hỏng hoặc kiểm kê lệch. Làm nổi lô tồn lâu và lô sắp hết hạn |
 | Đơn hàng sẵn | Tạo đơn nhanh, trừ kho ngay, không cho bán quá số tồn. Giá vốn và lời tự tính. Có giảm giá, phí giao (khách trả hoặc mình chịu). Luồng trạng thái Mới → Đã giao → Hoàn tất. Sửa đơn, huỷ đơn (hàng tự về đúng lô cũ, có thể giữ lại một phần tiền làm phí) |
+| Đơn mua hộ | Mọi sản phẩm đều chọn được, có hiện số tồn. Mỗi dòng chọn **Lấy từ kho** hoặc **Mua hộ**: hết hàng tự Mua hộ, thiếu hàng thì hỏi tách 2 dòng. Giá vốn **tạm tính** = giá USD × tỷ giá + cân nặng × phí ship/kg (lưu cố định lúc tạo). Luồng Mới → Đã cọc (tự chuyển khi có tiền) → Đã đặt mua → Đang về → Đã về (nhập giá vốn thật) → Đã giao → Hoàn tất. Bộ lọc **Mua hộ chưa đặt mua**: copy danh sách cần mua kèm tổng USD, đánh dấu nhiều đơn đã đặt mua |
 | Tiền | Ghi Cọc / Thanh toán / Hoàn tiền, hình thức Chuyển khoản / Tiền mặt / COD. Ô "Khách đã trả" điền sẵn bằng tổng tiền. Đơn **tự Hoàn tất** khi đã giao và thu đủ. Có nút "Ghi hoàn tiền dư" |
 | Công nợ | Mỗi khách có 2 con số: còn nợ (đơn đã giao) và còn phải thu (đơn chưa giao). Danh sách **Chưa thu tiền** xếp theo số ngày nợ. **Thu nợ gộp** có bảng xem trước và cho sửa tay |
 | Sao lưu | Xuất file `donhang-backup-yyyy-mm-dd.json` qua bảng Chia sẻ của iPhone; nếu bảng Chia sẻ lỗi thì tự tải file xuống. Khôi phục có tóm tắt và hỏi lại trước khi ghi đè, kèm nút **Hoàn tác**. Nhắc sao lưu khi quá 7 ngày |
 | PWA | Chạy offline, có icon, mở toàn màn hình. Nếu đang mở trong tab Safari thường, app hiện hướng dẫn "Thêm vào MH chính" |
 
-Tab **Chuyến hàng** và mục **Báo cáo** hiện ghi "sắp có", vì thuộc giai đoạn 2 và 3.
+Tab **Chuyến hàng** và mục **Báo cáo** hiện ghi "sắp có", vì thuộc giai đoạn 2 và 3. Đơn mua hộ tạo bây giờ chưa gắn chuyến; giai đoạn 2 sẽ gắn được cả những đơn này (xem SPEC.md mục 4a).
 
 ---
 
@@ -204,6 +205,7 @@ src/
     debt.js       công nợ, chưa thu tiền, thu nợ gộp
     backup.js     xuất/kiểm tra/khôi phục JSON, bản an toàn để hoàn tác
     catalog.js    sản phẩm, khách hàng
+    proxy.js      mua hộ: giá vốn tạm tính, tách dòng theo tồn, danh sách cần mua
   lib/ui/                           thành phần giao diện dùng chung
   screens/                          các màn hình theo tab
 tests/                              test Vitest
@@ -218,6 +220,7 @@ public/                             icon, _headers (cache cho Cloudflare)
 - Schema đã có sẵn bảng cho giai đoạn 2 và 3: `shipments`, `shipmentItems`, các trường cho đơn mua hộ và huỷ đơn.
 
 ### Thêm migration khi đổi cấu trúc dữ liệu
-1. Trong `src/lib/db/schema.js`, thêm `STORES[2] = {...}` (bản đầy đủ các bảng).
-2. Nếu cần biến đổi dữ liệu cũ, thêm `MIGRATIONS[2] = (data) => ...` trong `migrations.js`. Đây là hàm thuần, nhận và trả về `{ tênBảng: [bản ghi] }`.
+Hiện dữ liệu đang ở **version 2** (v2 ghi rõ nguồn hàng và nguồn giá vốn cho dòng đơn).
+1. Trong `src/lib/db/schema.js`, thêm `STORES[3] = {...}` (bản đầy đủ các bảng).
+2. Nếu cần biến đổi dữ liệu cũ, thêm `MIGRATIONS[3] = (data) => ...` trong `migrations.js`. Đây là hàm thuần, nhận và trả về `{ tênBảng: [bản ghi] }`.
 3. Hàm này được dùng cho cả dữ liệu đang có trên máy lẫn file sao lưu cũ. Viết test cho nó.
