@@ -3,12 +3,12 @@
   import { route, navigate } from '../router.svelte.js';
   const tabs = [
     { path: '/orders', label: 'Đơn hàng', icon: 'orders' },
-    { path: '/shipments', label: 'Chuyến hàng', icon: 'ship' },
+    { path: '/gom', label: 'Gom đơn', icon: 'cart' },
+    { path: '/spx', label: 'Gửi SPX', icon: 'ship' },
     { path: '/inventory', label: 'Kho', icon: 'box' },
-    { path: '/customers', label: 'Khách', icon: 'users' },
     { path: '/more', label: 'Thêm', icon: 'more' },
   ];
-  const moreRoots = ['/more', '/products', '/unpaid', '/backup', '/settings'];
+  const moreRoots = ['/more', '/customers', '/products', '/batches', '/reports', '/backup', '/settings'];
   function active(t) {
     if (t.path === '/more') return moreRoots.some((p) => route.path.startsWith(p));
     return route.path.startsWith(t.path);

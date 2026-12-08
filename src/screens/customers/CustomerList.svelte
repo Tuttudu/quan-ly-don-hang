@@ -4,49 +4,32 @@
   import Icon from '../../lib/ui/Icon.svelte';
   import { db } from '../../lib/db/db.js';
   import { useLive } from '../../lib/live.svelte.js';
-  import { getOrderViews } from '../../lib/domain/orders.js';
-  import { allCustomerBalances } from '../../lib/domain/debt.js';
   import { searchCustomers } from '../../lib/domain/catalog.js';
-  import { formatVnd } from '../../lib/domain/format.js';
+  import { fullAddress } from '../../lib/domain/address.js';
   import { navigate } from '../../lib/router.svelte.js';
 
   let q = $state('');
-  let onlyDebt = $state(false);
 
   const data = useLive(async () => {
-    const [customers, views] = await Promise.all([db.customers.toArray(), getOrderViews()]);
-    return { customers, balances: allCustomerBalances(views) };
-  }, { customers: [], balances: new Map() });
+    const [customers, orders] = await Promise.all([db.customers.toArray(), db.orders.toArray()]);
+    const count = new Map();
+    for (const o of orders) count.set(o.customerId, (count.get(o.customerId) || 0) + 1);
+    return { customers, count };
+  }, { customers: [], count: new Map() });
 
-  const bal = (id) => data.value.balances.get(id) || { owed: 0, pending: 0, overpaid: 0, orderCount: 0 };
-
-  const shown = $derived(
-    searchCustomers(data.value.customers, q)
-      .filter((c) => !onlyDebt || bal(c.id).owed > 0)
-      .sort((a, b) => (onlyDebt ? bal(b.id).owed - bal(a.id).owed : a.name.localeCompare(b.name, 'vi'))),
-  );
-  const totalOwed = $derived([...data.value.balances.values()].reduce((s, b) => s + b.owed, 0));
+  const shown = $derived(searchCustomers(data.value.customers, q).sort((a, b) => a.name.localeCompare(b.name, 'vi')));
 </script>
 
-<Page title="Khách hàng">
+<Page title="Khách hàng" back="/more">
   <SearchBox bind:value={q} placeholder="Tên, SĐT, địa chỉ" />
-  <div class="filters">
-    <button class:on={!onlyDebt} onclick={() => (onlyDebt = false)}>Tất cả ({data.value.customers.length})</button>
-    <button class:on={onlyDebt} onclick={() => (onlyDebt = true)}>Còn nợ · {formatVnd(totalOwed)}</button>
-  </div>
   {#if shown.length}
     <div class="list">
       {#each shown as c (c.id)}
-        {@const b = bal(c.id)}
         <button class="row" onclick={() => navigate(`/customers/${c.id}`)}>
           <div class="row-main">
             <div class="row-title">{c.name}</div>
-            <div class="row-sub">{[c.phone, `${b.orderCount} đơn`].filter(Boolean).join(' · ')}</div>
-          </div>
-          <div class="row-end">
-            {#if b.owed > 0}<div class="num danger-text" style="font-weight:650">Nợ {formatVnd(b.owed)}</div>{/if}
-            {#if b.pending > 0}<div class="num small muted">Chưa giao {formatVnd(b.pending)}</div>{/if}
-            {#if b.overpaid > 0}<div class="num small accent-text">Dư {formatVnd(b.overpaid)}</div>{/if}
+            <div class="row-sub">{[c.phone, `${data.value.count.get(c.id) || 0} đơn`].filter(Boolean).join(' · ')}</div>
+            {#if c.province}<div class="row-sub">{fullAddress(c)}</div>{:else}<div class="row-sub accent-text">Chưa có địa chỉ</div>{/if}
           </div>
           <span class="chev"><Icon name="chev" /></span>
         </button>

@@ -6,6 +6,7 @@
   import { db } from '../db/db.js';
   import { useLive } from '../live.svelte.js';
   import { searchCustomers, saveCustomer } from '../domain/catalog.js';
+  import { fullAddress } from '../domain/address.js';
   import { toastError } from './feedback.svelte.js';
 
   let { open = $bindable(false), onpick } = $props();
@@ -60,7 +61,7 @@
         <button class="btn" onclick={() => (adding = false)}>Quay lại</button>
         <button class="btn primary" onclick={add} disabled={!newName.trim()}>Lưu & chọn</button>
       </div>
-      <p class="muted small">Có thể bổ sung địa chỉ, link Facebook/Zalo sau ở trang Khách.</p>
+      <p class="muted small">Địa chỉ giao hàng nhập ngay trong đơn (sẽ lưu lại cho khách), hoặc bổ sung sau ở trang Khách.</p>
     </div>
   {:else}
     <SearchBox bind:value={q} placeholder="Tên hoặc số điện thoại" autofocus />
@@ -73,7 +74,7 @@
           <button class="row" onclick={() => pick(c)}>
             <div class="row-main">
               <div class="row-title">{c.name}</div>
-              {#if c.phone || c.address}<div class="row-sub">{[c.phone, c.address].filter(Boolean).join(' · ')}</div>{/if}
+              {#if c.phone || c.province}<div class="row-sub">{[c.phone, fullAddress(c)].filter(Boolean).join(' · ')}</div>{/if}
             </div>
           </button>
         {/each}

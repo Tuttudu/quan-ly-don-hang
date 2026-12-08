@@ -1,4 +1,4 @@
-// Chạy thử toàn bộ luồng chính trên Chromium giả lập iPhone, gồm cả chế độ offline.
+// Chạy thử toàn bộ luồng chính (SPEC-v2) trên Chromium giả lập iPhone, gồm cả chế độ offline.
 // Cách chạy:  npm run build && npx vite preview --port 4173   (cửa sổ 1)
 //             node scripts/smoke-test.mjs [thư-mục-ảnh]        (cửa sổ 2)
 import { createRequire } from 'node:module';
@@ -21,6 +21,8 @@ let n = 0;
 const shot = (name) => page.screenshot({ path: `${SHOTS}/${String(++n).padStart(2, '0')}-${name}.png` });
 const step = (s) => console.log('•', s);
 const tapText = (t) => page.getByRole('button', { name: t, exact: false }).first().click();
+const dialog = () => page.getByRole('dialog');
+const alertBtn = (name) => page.getByRole('alertdialog').getByRole('button', { name }).click();
 const expectText = async (t) => {
   await page.getByText(t, { exact: false }).first().waitFor({ timeout: 5000 });
 };
@@ -28,181 +30,160 @@ async function fillMoney(locator, v) {
   await locator.fill('');
   await locator.pressSequentially(String(v));
 }
+const field = (label) => page.locator('.field', { hasText: label }).first();
 
 step('Mở app');
 await page.goto(BASE);
 await expectText('Đơn hàng');
-await expectText('Đang mở trong trình duyệt');
 await shot('trang-chinh-trong');
 
-step('Thêm sản phẩm');
-await page.goto(BASE + '#/products/new');
-await page.getByLabel('Tên sản phẩm *').fill('Omega-3 Fish Oil');
-await page.getByLabel('Thương hiệu').fill('Kirkland');
-await page.getByLabel('Quy cách').fill('lọ 400 viên');
-await fillMoney(page.locator('.field', { hasText: 'Giá bán mặc định' }).locator('input'), 650000);
-await shot('them-san-pham');
-await tapText('Lưu');
-await expectText('Omega-3 Fish Oil');
-
-step('Nhập 2 lô kho (lô cũ 3 cái giá 400k, lô mới 5 cái giá 450k)');
-for (const [qty, cost, date, month] of [[3, 400000, '2026-10-01', '5'], [5, 450000, '2026-11-20', '']]) {
-  await page.goto(BASE + '#/inventory/new-lot');
-  await tapText('Chọn sản phẩm');
-  await page.getByRole('dialog').getByRole('button', { name: /Omega-3/ }).click();
-  await page.getByLabel('Số lượng').fill(String(qty));
-  await page.getByLabel('Số lượng').blur();
-  await fillMoney(page.locator('.field', { hasText: 'Giá vốn mỗi đơn vị' }).locator('input'), cost);
-  await page.locator('.field', { hasText: 'Ngày vào kho' }).locator('input[type=date]').fill(date);
-  if (month) {
-    await page.getByLabel('Tháng').selectOption(month);
-    await page.getByLabel('Năm').selectOption('2027');
-  }
-  if (n < 4) await shot('nhap-lo');
-  await tapText('Nhập kho');
-  await expectText('Các lô');
-}
-await shot('kho-san-pham');
-await page.goto(BASE + '#/inventory');
-await expectText('3.450.000 ₫'); // 3×400k + 5×450k
-await shot('kho');
-
-step('Tạo đơn: khách mới, 4 lọ, khách trả 1.000.000');
-await page.goto(BASE + '#/orders/new');
-await tapText('Chọn khách');
-await page.getByRole('dialog').getByPlaceholder('Tên hoặc số điện thoại').fill('Chị Hồng');
-await page.getByRole('dialog').getByRole('button', { name: /Thêm khách mới/ }).click();
-await page.getByLabel('Số điện thoại').fill('0909123456');
-await page.getByRole('dialog').getByRole('button', { name: 'Lưu & chọn' }).click();
-await tapText('Thêm sản phẩm');
-await page.getByRole('dialog').getByRole('button', { name: /Omega-3/ }).click();
-await page.getByRole('button', { name: 'Tăng' }).click();
-await page.getByRole('button', { name: 'Tăng' }).click();
-await page.getByRole('button', { name: 'Tăng' }).click();
-await expectText('2.600.000 ₫');
-const payInput = page.getByLabel('Số tiền khách đã trả');
-if ((await payInput.inputValue()) !== '2.600.000') throw new Error('Ô Khách đã trả không điền sẵn bằng tổng tiền');
-await fillMoney(payInput, 1000000);
-await expectText('Còn thiếu 1.600.000 ₫');
-await shot('tao-don');
-await tapText('Tạo đơn');
-await expectText('Còn phải thu');
-await expectText('1.600.000 ₫');
-// giá vốn FIFO = 3×400k + 1×450k = 1.650.000 → lời 950.000
-await expectText('1.650.000 ₫');
-await expectText('950.000 ₫');
-await shot('chi-tiet-don');
-
-step('Đánh dấu đã giao');
-await tapText('Đã giao');
-await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận đã giao' }).click();
-await expectText('Giao ');
-await page.goto(BASE + '#/unpaid');
-await expectText('Chị Hồng');
-await shot('chua-thu-tien');
-
-step('Thu nợ gộp có xem trước');
-await page.goto(BASE + '#/customers');
-await page.getByRole('button', { name: /Chị Hồng/ }).click();
-await expectText('Còn nợ (đã giao)');
-await shot('khach');
-await tapText('Thu nợ gộp');
-await fillMoney(page.locator('.field', { hasText: 'Khách đưa' }).locator('input'), 600000);
-await expectText('Tổng chia vào đơn');
-await shot('thu-no-gop');
-await tapText('Ghi 600.000');
-await expectText('1.000.000 ₫'); // còn nợ
-
-step('Mua hộ: cài đặt tỷ giá 25.000, phí ship 300.000/kg');
-await page.goto(BASE + '#/settings');
-await fillMoney(page.locator('.field', { hasText: 'Tỷ giá USD' }).locator('input'), 25000);
-await fillMoney(page.locator('.field', { hasText: 'Phí ship ước tính' }).locator('input'), 300000);
-await tapText('Lưu cài đặt');
-await expectText('Đã lưu cài đặt');
-
-step('Mua hộ: thêm Collagen (300g, $20, kho 1) và Vitamin D3 ($10, chưa có cân nặng, hết hàng)');
-for (const [name, usd, grams, price] of [['Collagen Peptides', '20', '300', 900000], ['Vitamin D3', '10', '', 300000]]) {
+step('Thêm 2 sản phẩm (có cân nặng, giá USD)');
+for (const [name, spec, price, usd, grams] of [['Omega-3 Fish Oil', 'lọ 400 viên', 650000, '18.5', 450], ['Vitamin D3', 'lọ 300 viên', 320000, '9', 200]]) {
   await page.goto(BASE + '#/products/new');
   await page.getByLabel('Tên sản phẩm *').fill(name);
-  await fillMoney(page.locator('.field', { hasText: 'Giá bán mặc định' }).locator('input'), price);
-  await page.getByLabel('Giá mua tham khảo (USD)').fill(usd);
-  if (grams) await page.getByLabel('Cân nặng (gram)').fill(grams);
+  await page.getByLabel('Quy cách').fill(spec);
+  await fillMoney(field('Giá bán mặc định').locator('input'), price);
+  await field('Giá mua tham khảo').locator('input').fill(usd);
+  await field('Cân nặng').locator('input').fill(String(grams));
   await tapText('Lưu');
   await expectText(name);
 }
-await page.goto(BASE + '#/inventory/new-lot');
-await tapText('Chọn sản phẩm');
-await page.getByRole('dialog').getByRole('button', { name: /Collagen/ }).click();
-await page.getByLabel('Số lượng').fill('1');
-await page.getByLabel('Số lượng').blur();
-await fillMoney(page.locator('.field', { hasText: 'Giá vốn mỗi đơn vị' }).locator('input'), 500000);
-await tapText('Nhập kho');
-await expectText('Các lô');
 
-step('Mua hộ: tạo đơn — Collagen ×3 (kho còn 1 → tách), Vitamin D3 hết hàng → tự Mua hộ');
+step('Kho dư: nhập tay 2 Omega giá vốn 480.000');
+await page.goto(BASE + '#/inventory');
+await tapText('Nhập / điều chỉnh tay');
+await dialog().getByRole('button', { name: /Omega-3/ }).click();
+await expectText('Điều chỉnh kho dư');
+await dialog().locator('.field', { hasText: 'Số lượng' }).locator('input').fill('2');
+await fillMoney(dialog().locator('.field', { hasText: 'Giá vốn/cái' }).locator('input'), 480000);
+await dialog().getByRole('button', { name: 'Lưu' }).click();
+await expectText('Đã điều chỉnh kho');
+await page.goto(BASE + '#/inventory');
+await expectText('Omega-3 Fish Oil');
+await shot('kho-du');
+
+step('Thêm khách có địa chỉ chọn từ danh sách SPX');
+await page.goto(BASE + '#/customers/new');
+await page.getByLabel('Tên khách *').fill('Chị Hồng');
+await page.getByLabel('Số điện thoại').fill('0901 234 567');
+await page.getByLabel('Số nhà, đường').fill('12 Nguyễn Du');
+await tapText('Chọn tỉnh/thành');
+await dialog().getByRole('searchbox').fill('ho chi minh');
+await dialog().getByRole('button', { name: 'Thành phố Hồ Chí Minh' }).click();
+await tapText('Chọn phường/xã');
+await dialog().getByRole('searchbox').fill('sai gon');
+await shot('chon-phuong-xa');
+await dialog().getByRole('button', { name: 'Phường Sài Gòn', exact: true }).click();
+await tapText('Lưu');
+await expectText('12 Nguyễn Du, Phường Sài Gòn, Thành phố Hồ Chí Minh');
+
+step('Lên đơn 1: Omega ×3 (lấy 2 từ kho dư) + Vitamin D3, cọc tự điền');
 await page.goto(BASE + '#/orders/new');
-await tapText('Chọn khách');
-await page.getByRole('dialog').getByRole('button', { name: /Chị Hồng/ }).click();
+await tapText('Chọn khách hoặc thêm khách mới');
+await dialog().getByRole('button', { name: /Chị Hồng/ }).click();
+await expectText('Giao tới');
 await tapText('Thêm sản phẩm');
-await expectText('Hết hàng · sẽ mua hộ');
-await page.getByRole('dialog').getByRole('button', { name: /Collagen/ }).click();
-await page.getByRole('button', { name: 'Tăng' }).first().click();
-await expectText('Kho không đủ hàng');
-await shot('mua-ho-hoi-tach');
-await page.getByRole('dialog').getByRole('button', { name: 'Lấy 1 từ kho + mua hộ 1?' }).click();
-await page.getByRole('button', { name: 'Tăng' }).nth(1).click(); // dòng mua hộ: 1 → 2
+await dialog().getByRole('button', { name: /Omega-3/ }).click();
+await expectText('Lấy từ kho dư?');
+await alertBtn('Lấy từ kho dư');
+await page.locator('.card.line').first().getByLabel('Tăng').click();
+await page.locator('.card.line').first().getByLabel('Tăng').click();
+await expectText('Lấy 2 từ kho dư · mua thêm 1');
 await tapText('Thêm sản phẩm');
-await page.getByRole('dialog').getByRole('button', { name: /Vitamin D3/ }).click();
-await expectText('chưa tính ship');
-// Collagen: $20 × 25.000 + 0,3kg × 300.000 = 590.000
-await expectText('590.000 ₫');
-await expectText('Lời (tạm tính)');
-const proxyPay = page.getByLabel('Số tiền khách đã trả');
-if ((await proxyPay.inputValue()) !== '') throw new Error('Đơn mua hộ: ô tiền khách trả phải để trống');
-await fillMoney(proxyPay, 500000);
-await shot('mua-ho-tao-don');
+await dialog().getByRole('button', { name: /Vitamin D3/ }).click();
+await fillMoney(field('Phí ship SPX').locator('input'), 30000);
+const deposit = await page.getByLabel('Số tiền khách đã trả').inputValue();
+if (deposit !== '400.000') throw new Error('Cọc mặc định sai: ' + deposit);
+await tapText('Copy tin nhắn xác nhận');
+const msg = await page.evaluate(() => navigator.clipboard.readText());
+if (!msg.includes('COD còn lại: 1.900.000 ₫')) throw new Error('Tin nhắn xác nhận sai:\n' + msg);
+await shot('len-don');
 await tapText('Tạo đơn');
-await expectText('Đã cọc');
-await expectText('tạm tính');
-await shot('mua-ho-chi-tiet');
-const proxyOrderUrl = page.url();
+await expectText('Đã tạo đơn');
+await expectText('DH0001');
+await shot('chi-tiet-don-moi');
 
-step('Mua hộ: lọc "Mua hộ chưa đặt mua", copy danh sách');
-await page.goto(BASE + '#/orders');
-await tapText('Mua hộ chưa đặt mua');
-await expectText('Cần mua');
-await tapText('Copy danh sách');
-await expectText('Đã copy danh sách cần mua');
-const clip = await page.evaluate(() => navigator.clipboard.readText());
-console.log('  ' + clip.replace(/\n/g, '\n  '));
-if (!clip.includes('Collagen Peptides: 2 (~$40.00)') || !clip.includes('Vitamin D3: 1 (~$10.00)') || !clip.includes('Tiền ước tính: ~$50.00'))
-  throw new Error('Văn bản "Cần mua" không đúng');
-await shot('mua-ho-can-mua');
+step('Lên đơn 2: khách mới thêm tại chỗ, nhập địa chỉ giao ngay trong đơn');
+await page.goto(BASE + '#/orders/new');
+await tapText('Chọn khách hoặc thêm khách mới');
+await dialog().getByRole('searchbox').fill('Anh Minh');
+await dialog().getByRole('button', { name: /Thêm khách mới/ }).click();
+await dialog().getByLabel('Số điện thoại').fill('+84 912 000 111');
+await dialog().getByRole('button', { name: 'Lưu & chọn' }).click();
+await page.getByLabel('Số nhà, đường').fill('5 Hàng Bông');
+await tapText('Chọn tỉnh/thành');
+await dialog().getByRole('searchbox').fill('ha noi');
+await dialog().getByRole('button', { name: 'Thành phố Hà Nội' }).click();
+await tapText('Chọn phường/xã');
+await dialog().getByRole('searchbox').fill('hoan kiem');
+await dialog().getByRole('button', { name: 'Phường Hoàn Kiếm', exact: true }).click();
+await tapText('Thêm sản phẩm');
+await dialog().getByRole('button', { name: /Vitamin D3/ }).click();
+await page.locator('.card.line').first().getByLabel('Tăng').click();
+await tapText('Khách trả đủ');
+await tapText('Tạo đơn');
+await expectText('DH0002');
 
-step('Mua hộ: đánh dấu đã đặt mua (có ô tích)');
-await tapText('Đánh dấu đã đặt mua');
-await expectText('Bỏ tích những đơn');
-await shot('mua-ho-danh-dau');
-await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận 1 đơn' }).click();
-await expectText('Đã chuyển 1 đơn');
+step('Gom đơn → copy danh sách → tạo đợt mua');
+await page.goto(BASE + '#/gom');
+await expectText('Tổng cần mua');
+await shot('gom-don');
+await page.getByRole('button', { name: 'Copy', exact: true }).click();
+const list = await page.evaluate(() => navigator.clipboard.readText());
+if (!list.includes('- Vitamin D3 — lọ 300 viên: 3') || !list.includes('- Omega-3 Fish Oil — lọ 400 viên: 1')) throw new Error('Danh sách cần mua sai:\n' + list);
+console.log('  ' + list.replace(/\n/g, '\n  '));
+await page.getByRole('button', { name: 'Tạo đợt mua' }).first().click();
+await alertBtn('Tạo đợt mua');
+await expectText('Nhận hàng');
 
-step('Mua hộ: Đang về → Đã về (nhập giá vốn thật cho Collagen)');
-await page.goto(proxyOrderUrl);
-await expectText('Đã đặt mua');
-await page.getByRole('button', { name: 'Đang về' }).first().click();
-await expectText('Đã chuyển sang Đang về');
-await page.getByRole('button', { name: 'Đã về' }).first().click();
-await expectText('Hàng đã về');
-await fillMoney(page.getByLabel('Giá vốn thật mỗi cái — Collagen Peptides'), 560000);
-await shot('mua-ho-da-ve');
-await tapText('Xác nhận đã về');
-await expectText('đã ghi giá vốn thật cho 1 dòng');
-await expectText('Giá vốn thật 560.000 ₫/cái');
-await shot('mua-ho-gia-von-that');
-await page.goto(BASE + '#/orders');
-await tapText('Đang xử lý'); // trả bộ lọc về mặc định (bộ lọc được nhớ trong phiên)
+step('Nhận hàng: Omega về 2 (dư 1), Vitamin D3 về 3, phí ship 100.000');
+await page.locator('.card', { hasText: 'Omega-3' }).getByLabel('Tăng').click();
+await fillMoney(field('Tổng phí ship').locator('input'), 100000);
+await expectText('Dư 1 → kho dư');
+await shot('nhan-hang');
+await page.getByRole('button', { name: 'Nhận hàng' }).last().click();
+await alertBtn('Nhận hàng');
+await expectText('Đã nhận hàng');
+await expectText('Đã có hàng');
+await shot('dot-mua-da-nhan');
 
-step('Sao lưu (tải xuống)');
+step('Gửi SPX: xuất Excel');
+await page.goto(BASE + '#/spx');
+await expectText('Xuất Excel SPX (2 đơn)');
+await shot('gui-spx');
+const xlsxPromise = page.waitForEvent('download');
+await tapText('Xuất Excel SPX');
+const xlsx = await xlsxPromise;
+const xlsxPath = `${SHOTS}/${xlsx.suggestedFilename()}`;
+await xlsx.saveAs(xlsxPath);
+console.log('  file:', xlsx.suggestedFilename());
+await expectText('Chuyển 2 đơn sang "Đã gửi SPX"?');
+await alertBtn('Đồng ý');
+await expectText('Đã chuyển 2 đơn');
+
+step('Đối soát COD');
+await tapText('Đối soát COD');
+await tapText('Chọn tất cả');
+await shot('doi-soat-cod');
+await page.locator('.select-bar').getByRole('button').click();
+await alertBtn('Ghi COD');
+await expectText('2 đơn hoàn tất');
+
+step('Báo cáo');
+await page.goto(BASE + '#/reports');
+await expectText('Lời theo sản phẩm');
+await shot('bao-cao');
+
+step('Cài đặt: xuất file thử');
+await page.goto(BASE + '#/settings');
+const testPromise = page.waitForEvent('download');
+await tapText('Xuất file thử');
+const testFile = await testPromise;
+await testFile.saveAs(`${SHOTS}/${testFile.suggestedFilename()}`);
+console.log('  file:', testFile.suggestedFilename());
+await shot('cai-dat');
+
+step('Sao lưu (tải xuống) → xoá sạch → khôi phục');
 await page.goto(BASE + '#/backup');
 await expectText('Sẽ lưu');
 const dlPromise = page.waitForEvent('download');
@@ -210,23 +191,18 @@ await tapText('Tải file xuống');
 const dl = await dlPromise;
 const backupPath = `${SHOTS}/${dl.suggestedFilename()}`;
 await dl.saveAs(backupPath);
-console.log('  file:', dl.suggestedFilename());
 const backup = JSON.parse(readFileSync(backupPath, 'utf8'));
-await shot('sao-luu');
-
-step('Xoá sạch dữ liệu rồi khôi phục');
-await page.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('donhang'); r.onsuccess = r.onerror = r.onblocked = res; }));
+await page.evaluate(() => new Promise((res) => { const r = indexedDB.deleteDatabase('donhang-v2'); r.onsuccess = r.onerror = r.onblocked = res; }));
 await page.reload();
 await page.goto(BASE + '#/orders');
 await page.locator('.empty').waitFor();
 await page.goto(BASE + '#/backup');
 await page.locator('input[type=file]').setInputFiles(backupPath);
 await expectText('Khôi phục từ file này?');
-await shot('khoi-phuc-xac-nhan');
 await tapText('Ghi đè & khôi phục');
 await expectText('Đã khôi phục');
 const counts = await page.evaluate(async () => {
-  const db = await new Promise((res) => { const r = indexedDB.open('donhang'); r.onsuccess = () => res(r.result); });
+  const db = await new Promise((res) => { const r = indexedDB.open('donhang-v2'); r.onsuccess = () => res(r.result); });
   const out = {};
   for (const t of db.objectStoreNames) {
     out[t] = await new Promise((res) => { const r = db.transaction(t).objectStore(t).count(); r.onsuccess = () => res(r.result); });
@@ -240,29 +216,32 @@ for (const [t, rows] of Object.entries(backup.data)) {
 }
 console.log('  số bản ghi khớp:', JSON.stringify(counts));
 
-step('Offline: tắt mạng, tải lại trang');
+step('Offline: tắt mạng, tải lại trang, vẫn xuất được Excel');
 await page.goto(BASE + '#/orders');
 await page.evaluate(() => navigator.serviceWorker.ready);
-await page.reload(); // để service worker điều khiển trang
+await page.reload();
 await page.waitForFunction(() => !!navigator.serviceWorker.controller);
 await context.setOffline(true);
 await page.reload();
+await tapText('Tất cả');
 await expectText('Chị Hồng');
-await page.goto(BASE + '#/inventory');
-await expectText('Omega-3 Fish Oil');
-await shot('offline-kho');
-await page.goto(BASE + '#/orders/1');
-await expectText('Còn phải thu');
-await shot('offline-chi-tiet');
+await page.goto(BASE + '#/settings');
+const offPromise = page.waitForEvent('download');
+await tapText('Xuất file thử');
+await offPromise;
+await shot('offline');
 await context.setOffline(false);
 
-step('Kiểm tra safe-area / tràn ngang');
-const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-if (overflow) throw new Error('Trang bị tràn ngang');
+step('Kiểm tra tràn ngang');
+for (const path of ['#/orders', '#/gom', '#/spx', '#/inventory', '#/more', '#/settings']) {
+  await page.goto(BASE + path);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  if (overflow) throw new Error('Trang bị tràn ngang: ' + path);
+}
 
 await browser.close();
 if (errors.length) {
   console.log('Lỗi trong console:\n' + errors.join('\n'));
   process.exit(1);
 }
-console.log('✓ Tất cả bước chạy thử đều đạt');
+console.log('✓ Chạy thử xong, không có lỗi. Ảnh ở', SHOTS, '· file Excel:', xlsxPath);

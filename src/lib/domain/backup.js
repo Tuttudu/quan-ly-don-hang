@@ -7,13 +7,15 @@ import { todayISO, daysBetween, formatDate } from './format.js';
 import { getMeta, setMeta } from './settings.js';
 
 export const APP_ID = 'quan-ly-don-hang';
+// Mô hình dữ liệu SPEC-v2. Bản sao lưu của bản cũ (kho theo lô, chuyến hàng) không khôi phục được.
+export const DATA_MODEL = 2;
 
 export async function exportBackup(now = new Date()) {
   const data = {};
   await db.transaction('r', TABLES.map((t) => db.table(t)), async () => {
     for (const t of TABLES) data[t] = await db.table(t).toArray();
   });
-  return { app: APP_ID, schemaVersion: SCHEMA_VERSION, exportedAt: now.toISOString(), data };
+  return { app: APP_ID, dataModel: DATA_MODEL, schemaVersion: SCHEMA_VERSION, exportedAt: now.toISOString(), data };
 }
 
 export function backupFileName(date = new Date()) {
@@ -34,6 +36,8 @@ export function parseBackup(text) {
   }
   if (!obj || obj.app !== APP_ID || typeof obj.data !== 'object' || obj.data === null)
     throw new Error('File này không phải bản sao lưu của app Quản lý đơn hàng.');
+  if (obj.dataModel !== DATA_MODEL)
+    throw new Error('Đây là bản sao lưu của phiên bản app cũ (trước khi đơn giản hoá), không khôi phục được vào bản này.');
   const v = Number(obj.schemaVersion);
   if (!Number.isInteger(v) || v < 1) throw new Error('File sao lưu thiếu schemaVersion.');
   if (v > SCHEMA_VERSION) throw new Error('File sao lưu được tạo từ phiên bản app mới hơn. Hãy cập nhật app rồi thử lại.');
@@ -50,7 +54,7 @@ export function parseBackup(text) {
       orders: count('orders'),
       customers: count('customers'),
       products: count('products'),
-      lots: count('stockLots'),
+      batches: count('batches'),
       payments: count('payments'),
     },
   };
@@ -110,8 +114,8 @@ export async function backupStatus(reminderDays = 7, today = todayISO()) {
 }
 
 /** Tải file xuống bằng thẻ <a download>. */
-export function downloadText(text, filename) {
-  const blob = new Blob([text], { type: 'application/json' });
+export function downloadText(text, filename, type = 'application/json') {
+  const blob = new Blob([text], { type });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -130,10 +134,10 @@ export function downloadText(text, filename) {
  * Lưu ý: hàm này phải được gọi NGAY trong sự kiện bấm nút (không await việc khác trước),
  * nếu không iOS sẽ từ chối với lỗi NotAllowedError.
  */
-export async function shareOrDownload(text, filename) {
+export async function shareOrDownload(text, filename, type = 'application/json') {
   let file = null;
   try {
-    file = new File([text], filename, { type: 'application/json' });
+    file = new File([text], filename, { type });
   } catch {
     file = null;
   }
@@ -146,6 +150,6 @@ export async function shareOrDownload(text, filename) {
       console.warn('Chia sẻ thất bại, chuyển sang tải xuống:', e);
     }
   }
-  downloadText(text, filename);
+  downloadText(text, filename, type);
   return 'downloaded';
 }

@@ -2,7 +2,8 @@ import Dexie from 'dexie';
 import { STORES } from './schema.js';
 import { MIGRATIONS } from './migrations.js';
 
-export const DB_NAME = 'donhang';
+// SPEC-v2 dùng CSDL mới (dữ liệu thử của bản cũ không chuyển sang).
+export const DB_NAME = 'donhang-v2';
 
 export function createDb(name = DB_NAME) {
   const db = new Dexie(name);

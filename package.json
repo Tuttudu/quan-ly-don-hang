@@ -9,10 +9,12 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "icons": "node scripts/gen-icons.mjs"
+    "icons": "node scripts/gen-icons.mjs",
+    "gen:address": "node scripts/gen-address.mjs"
   },
   "dependencies": {
     "dexie": "^4.4.7",
+    "fflate": "^0.8.4",
     "svelte": "^5.60.2"
   },
   "devDependencies": {

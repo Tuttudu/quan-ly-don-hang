@@ -20,7 +20,7 @@ export default defineConfig({
       manifest: {
         name: 'Quản lý đơn hàng',
         short_name: 'Đơn hàng',
-        description: 'Quản lý đơn hàng, kho, công nợ — chạy offline',
+        description: 'Quản lý đơn hàng xách tay, gom đơn, xuất Excel SPX — chạy offline',
         lang: 'vi',
         start_url: './',
         scope: './',
@@ -35,7 +35,9 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest}'],
+        // gồm cả file mẫu SPX (.xlsx) để xuất Excel khi offline
+        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,xlsx}'],
+        maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
       },

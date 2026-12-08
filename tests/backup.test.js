@@ -4,8 +4,8 @@ import { TABLES, SCHEMA_VERSION } from '../src/lib/db/schema.js';
 import {
   exportBackup, serializeBackup, parseBackup, restoreBackup, undoLastRestore, backupFileName, backupStatus, markBackupDone,
 } from '../src/lib/domain/backup.js';
-import { createStockOrder, setOrderStatus, addPayment, cancelStockOrder } from '../src/lib/domain/orders.js';
-import { adjustLot } from '../src/lib/domain/inventory.js';
+import { createOrder, setOrdersStatus, addPayment, cancelOrder } from '../src/lib/domain/orders.js';
+import { adjustStock } from '../src/lib/domain/stock.js';
 import { saveSettings, getSettings } from '../src/lib/domain/settings.js';
 import { saveCustomer } from '../src/lib/domain/catalog.js';
 import { resetDb, seedBasic } from './helpers.js';
@@ -18,20 +18,20 @@ async function snapshot() {
 
 async function seedRich() {
   const s = await seedBasic();
-  await saveSettings({ staleDays: 45, defaultExchangeRate: 26000 });
-  const o1 = await createStockOrder({
+  await saveSettings({ depositPerItem: 150000, defaultExchangeRate: 26000, spx: { allowTry: 'Y' } });
+  const o1 = await createOrder({
     customerId: s.customerId, orderDate: '2026-11-02', note: 'Giao giờ hành chính — "gấp"',
     discount: 10000, shippingFee: 25000, shippingPaidBy: 'me',
-    items: [{ productId: s.productId, qty: 4, unitPrice: 350000 }],
-    payment: { amount: 200000, kind: 'deposit', method: 'transfer' },
+    items: [{ productId: s.omega, qty: 2, unitPrice: 350000, fromStockQty: 2 }],
+    payment: { amount: 200000, kind: 'deposit' },
   });
-  await setOrderStatus(o1, 'delivered', { date: '2026-11-05' });
-  await addPayment({ orderId: o1, amount: 100000, kind: 'payment', method: 'cod', note: 'COD đợt 1' });
-  const c2 = await saveCustomer({ name: 'Đỗ Thị Ánh 🌸', phone: '+84 912 000 111', address: 'Hẻm 12/3, Q.3' });
-  const o2 = await createStockOrder({ customerId: c2, items: [{ productId: s.productId, qty: 1, unitPrice: 300000 }], payment: { amount: 50000, kind: 'deposit', method: 'cash' } });
-  await cancelStockOrder(o2, { refundAmount: 30000, reason: 'Đổi ý' });
-  await adjustLot(s.newLot, { qtyDelta: -1, reason: 'Móp hộp' });
-  return s;
+  await setOrdersStatus([o1], 'sent');
+  await addPayment({ orderId: o1, amount: 100000, kind: 'cod', note: 'COD đợt 1' });
+  const c2 = await saveCustomer({ name: 'Đỗ Thị Ánh 🌸', phone: '+84 912 000 111', street: 'Hẻm 12/3' });
+  const o2 = await createOrder({ customerId: c2, items: [{ productId: s.vitD, qty: 1, unitPrice: 300000 }], payment: { amount: 50000, kind: 'deposit' } });
+  await cancelOrder(o2, { refundAmount: 30000 });
+  await adjustStock(s.vitD, { delta: 3, reason: 'Kiểm kê', unitCost: 200000 });
+  return { ...s, productId: s.omega };
 }
 
 describe('sao lưu → khôi phục', () => {
@@ -46,7 +46,7 @@ describe('sao lưu → khôi phục', () => {
     expect(await db.orders.count()).toBe(0);
 
     const { backup, summary } = parseBackup(text);
-    expect(summary).toMatchObject({ orders: 2, customers: 2, products: 1, schemaVersion: SCHEMA_VERSION, exportedDate: '08/12/2026' });
+    expect(summary).toMatchObject({ orders: 2, customers: 3, products: 2, schemaVersion: SCHEMA_VERSION, exportedDate: '08/12/2026' });
     await restoreBackup(backup);
 
     const after = await snapshot();
@@ -54,7 +54,8 @@ describe('sao lưu → khôi phục', () => {
       if (t === 'meta') continue;
       expect(after[t], `bảng ${t}`).toEqual(before[t]);
     }
-    expect((await getSettings()).staleDays).toBe(45);
+    expect((await getSettings()).depositPerItem).toBe(150000);
+    expect((await getSettings()).spx.allowView).toBe('Y');
   });
 
   it('sau khôi phục vẫn tạo đơn mới bình thường (id tự tăng không trùng)', async () => {
@@ -62,7 +63,7 @@ describe('sao lưu → khôi phục', () => {
     const text = serializeBackup(await exportBackup());
     await resetDb();
     await restoreBackup(parseBackup(text).backup);
-    const id = await createStockOrder({ customerId: s.customerId, items: [{ productId: s.productId, qty: 1, unitPrice: 1 }] });
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.productId, qty: 1, unitPrice: 1 }] });
     expect(id).toBeGreaterThan(2);
   });
 
@@ -72,7 +73,7 @@ describe('sao lưu → khôi phục', () => {
     await resetDb();
     await saveCustomer({ name: 'Khách mới chưa sao lưu' });
     await restoreBackup(parseBackup(text).backup);
-    expect(await db.customers.count()).toBe(2);
+    expect(await db.customers.count()).toBe(3);
     expect(await db.customers.filter((c) => c.name === 'Khách mới chưa sao lưu').count()).toBe(0);
 
     await undoLastRestore();
@@ -92,8 +93,9 @@ describe('sao lưu → khôi phục', () => {
   it('từ chối file sai', () => {
     expect(() => parseBackup('không phải json')).toThrow(/JSON/);
     expect(() => parseBackup('{"foo":1}')).toThrow(/không phải bản sao lưu/);
-    expect(() => parseBackup(JSON.stringify({ app: 'quan-ly-don-hang', schemaVersion: SCHEMA_VERSION + 1, data: {} }))).toThrow(/mới hơn/);
-    expect(() => parseBackup(JSON.stringify({ app: 'quan-ly-don-hang', schemaVersion: 1, data: { orders: 5 } }))).toThrow(/hỏng/);
+    expect(() => parseBackup(JSON.stringify({ app: 'quan-ly-don-hang', schemaVersion: 2, data: {} }))).toThrow(/phiên bản app cũ/);
+    expect(() => parseBackup(JSON.stringify({ app: 'quan-ly-don-hang', dataModel: 2, schemaVersion: SCHEMA_VERSION + 1, data: {} }))).toThrow(/mới hơn/);
+    expect(() => parseBackup(JSON.stringify({ app: 'quan-ly-don-hang', dataModel: 2, schemaVersion: 1, data: { orders: 5 } }))).toThrow(/hỏng/);
   });
 
   it('tên file', () => {

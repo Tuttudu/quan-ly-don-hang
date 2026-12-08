@@ -4,7 +4,7 @@
   import MoneyInput from '../../lib/ui/MoneyInput.svelte';
   import { db } from '../../lib/db/db.js';
   import { saveProduct, deleteProduct, productUsage } from '../../lib/domain/catalog.js';
-  import { parseUsdToCents } from '../../lib/domain/format.js';
+  import { parseUsdToCents, formatVnd } from '../../lib/domain/format.js';
   import { navigate, goBack } from '../../lib/router.svelte.js';
   import { toast, toastError, confirmDialog } from '../../lib/ui/feedback.svelte.js';
 
@@ -60,12 +60,15 @@
       <label class="field"><span class="label">Giá bán mặc định</span><MoneyInput bind:value={p.defaultPrice} /></label>
       <div class="grid2">
         <label class="field"><span class="label">Giá mua tham khảo (USD)</span><input class="input money" bind:value={usd} inputmode="decimal" autocomplete="off" placeholder="0.00" /></label>
-        <label class="field"><span class="label">Cân nặng (gram)</span><input class="input money" bind:value={p.weightGrams} inputmode="numeric" autocomplete="off" placeholder="không bắt buộc" /></label>
+        <label class="field"><span class="label">Cân nặng (gram)</span><input class="input money" bind:value={p.weightGrams} inputmode="numeric" autocomplete="off" placeholder="cần cho SPX" /></label>
       </div>
       <label class="field"><span class="label">Ghi chú</span><textarea class="input" bind:value={p.note} rows="2"></textarea></label>
       <label class="hstack" style="min-height:44px"><input type="checkbox" bind:checked={p.hidden} style="width:22px;height:22px" /> Ẩn sản phẩm (không hiện khi tạo đơn)</label>
     </div>
     {#if id}
+      <button class="list row" style="border:1px solid var(--line);margin-bottom:10px" onclick={() => navigate(`/inventory/${id}`)}>
+        <div class="row-main"><div class="row-title">Kho dư: {p.stockQty || 0}</div><div class="row-sub">Giá vốn gần nhất: {p.lastCost != null ? formatVnd(p.lastCost) : 'chưa có'}</div></div>
+      </button>
       {#if used}
         <p class="small muted">Sản phẩm đã có trong đơn hoặc kho nên không xoá được — có thể ẩn đi.</p>
       {:else}
