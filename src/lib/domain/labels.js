@@ -19,6 +19,11 @@ export const STATUS_FLOW = {
   proxy: ['new', 'deposited', 'purchased', 'shipping', 'arrived', 'delivered', 'completed'],
 };
 
+export const ITEM_SOURCE = { stock: 'Lấy từ kho', proxy: 'Mua hộ' };
+
+// Đơn mua hộ chưa đặt mua (cần nhắn bạn bên Mỹ mua)
+export const PROXY_TO_BUY_STATUSES = ['new', 'deposited'];
+
 export const PAYMENT_KIND = { deposit: 'Cọc', payment: 'Thanh toán', refund: 'Hoàn tiền' };
 export const PAYMENT_METHOD = { transfer: 'Chuyển khoản', cash: 'Tiền mặt', cod: 'COD' };
 

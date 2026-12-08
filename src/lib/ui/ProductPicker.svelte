@@ -9,8 +9,8 @@
   import { formatVnd } from '../domain/format.js';
   import { navigate } from '../router.svelte.js';
 
-  /** stockOnly: chỉ chọn được sản phẩm còn hàng (đơn hàng sẵn) */
-  let { open = $bindable(false), onpick, stockOnly = false, title = 'Chọn sản phẩm' } = $props();
+  /** stockOnly: chỉ chọn được sản phẩm còn hàng. outOfStockHint: chữ hiện cạnh "Hết hàng". */
+  let { open = $bindable(false), onpick, stockOnly = false, title = 'Chọn sản phẩm', outOfStockHint = '' } = $props();
   let q = $state('');
 
   const data = useLive(async () => {
@@ -42,7 +42,7 @@
           </div>
           <div class="row-end">
             <div class="num">{formatVnd(p.defaultPrice)}</div>
-            <div class="small" class:danger-text={qty <= 0} class:muted={qty > 0}>{qty > 0 ? `Tồn ${qty}` : 'Hết hàng'}</div>
+            <div class="small" class:danger-text={qty <= 0} class:muted={qty > 0}>{qty > 0 ? `Tồn ${qty}` : outOfStockHint ? `Hết hàng · ${outOfStockHint}` : 'Hết hàng'}</div>
           </div>
         </button>
       {/each}

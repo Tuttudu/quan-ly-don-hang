@@ -8,9 +8,9 @@
   import Seg from '../../lib/ui/Seg.svelte';
   import PaymentSheet from '../../lib/ui/PaymentSheet.svelte';
   import { useLive } from '../../lib/live.svelte.js';
-  import { getOrderView, setOrderStatus, cancelStockOrder, refundOverpaid } from '../../lib/domain/orders.js';
-  import { formatVnd, formatDate, todayISO } from '../../lib/domain/format.js';
-  import { ORDER_TYPE, PAYMENT_KIND, PAYMENT_METHOD, SHIPPING_PAID_BY } from '../../lib/domain/labels.js';
+  import { getOrderView, setOrderStatus, cancelOrder, canCancel, refundOverpaid, setItemActualCost } from '../../lib/domain/orders.js';
+  import { formatVnd, formatDate, formatUsd, groupDigits, todayISO } from '../../lib/domain/format.js';
+  import { ORDER_TYPE, ORDER_STATUS, STATUS_FLOW, ITEM_SOURCE, PAYMENT_KIND, PAYMENT_METHOD, SHIPPING_PAID_BY } from '../../lib/domain/labels.js';
   import { navigate } from '../../lib/router.svelte.js';
   import { toast, toastError, confirmDialog } from '../../lib/ui/feedback.svelte.js';
 
@@ -30,6 +30,76 @@
   let refund = $state(0);
   let refundMethod = $state('transfer');
   let cancelReason = $state('');
+
+  // Đơn mua hộ
+  const isProxy = $derived(o?.type === 'proxy');
+  const proxyItems = $derived(v ? v.items.filter((i) => i.source === 'proxy') : []);
+  const flow = $derived(o ? STATUS_FLOW[o.type] : []);
+  const stepIdx = $derived(o ? flow.indexOf(o.status) : -1);
+  const canEditCost = $derived(isProxy && stepIdx >= flow.indexOf('arrived'));
+  let arriveOpen = $state(false);
+  let arriveCosts = $state({});
+  let costItem = $state(null);
+  let costValue = $state(0);
+
+  /** Trạng thái lùi một bước. Đơn mua hộ: lùi từ Đã đặt mua về Đã cọc/Mới tuỳ đã có tiền chưa. */
+  const prevStatus = $derived.by(() => {
+    if (!o || stepIdx <= 0) return null;
+    let prev = flow[stepIdx - 1];
+    if (o.type === 'proxy' && (prev === 'deposited' || prev === 'new')) {
+      if (o.status !== 'purchased') return null; // Mới ↔ Đã cọc tự chuyển theo tiền
+      prev = t.paid > 0 ? 'deposited' : 'new';
+    }
+    return prev;
+  });
+
+  async function advance(status) {
+    try {
+      await setOrderStatus(id, status);
+      toast(`Đã chuyển sang ${ORDER_STATUS[status]}`);
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  function openArrive() {
+    arriveCosts = Object.fromEntries(proxyItems.map((i) => [i.id, i.costSource === 'manual' ? i.actualUnitCost : 0]));
+    arriveOpen = true;
+  }
+
+  async function arrive() {
+    try {
+      const actualCosts = {};
+      for (const [k, val] of Object.entries(arriveCosts)) if (val > 0) actualCosts[k] = val;
+      await setOrderStatus(id, 'arrived', { actualCosts });
+      arriveOpen = false;
+      const n = Object.keys(actualCosts).length;
+      toast(n ? `Đã về · đã ghi giá vốn thật cho ${n} dòng` : 'Đã chuyển sang Đã về');
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  function openCost(it) {
+    costItem = it;
+    costValue = it.costSource === 'manual' ? it.actualUnitCost : 0;
+  }
+
+  async function saveCost(useEstimate = false) {
+    try {
+      await setItemActualCost(costItem.id, useEstimate || !costValue ? null : costValue);
+      toast(useEstimate || !costValue ? 'Đã dùng lại giá tạm tính' : 'Đã lưu giá vốn thật');
+      costItem = null;
+    } catch (e) {
+      toastError(e);
+    }
+  }
+
+  function estDetail(it) {
+    const parts = [`${formatUsd(it.estUsdCents)} × ${groupDigits(it.estRate)}`];
+    if (!it.estMissingWeight && it.estWeightGrams) parts.push(`${(it.estWeightGrams / 1000).toLocaleString('vi-VN')}kg × ${groupDigits(it.estShipPerKg)}`);
+    return parts.join(' + ');
+  }
 
   function openPay(p = null) {
     editingPayment = p;
@@ -85,9 +155,9 @@
 
   async function doCancel() {
     try {
-      await cancelStockOrder(id, { refundAmount: refund, method: refundMethod, reason: cancelReason });
+      await cancelOrder(id, { refundAmount: refund, method: refundMethod, reason: cancelReason });
       cancelOpen = false;
-      toast('Đã huỷ đơn, hàng đã trả về kho');
+      toast(v.items.some((i) => i.source === 'stock') ? 'Đã huỷ đơn, hàng đã trả về kho' : 'Đã huỷ đơn');
     } catch (e) {
       toastError(e);
     }
@@ -143,7 +213,21 @@
     </div>
 
     <!-- Nút hành động -->
-    {#if o.status === 'new'}
+    {#if isProxy && ['new', 'deposited', 'purchased', 'shipping', 'arrived'].includes(o.status)}
+      <div class="btn-row" style="margin-bottom:10px">
+        {#if o.status === 'new' || o.status === 'deposited'}
+          <button class="btn primary" onclick={() => advance('purchased')}><Icon name="check" size={20} /> Đã đặt mua</button>
+        {:else if o.status === 'purchased'}
+          <button class="btn primary" onclick={() => advance('shipping')}><Icon name="check" size={20} /> Đang về</button>
+        {:else if o.status === 'shipping'}
+          <button class="btn primary" onclick={openArrive}><Icon name="check" size={20} /> Đã về</button>
+        {:else if o.status === 'arrived'}
+          <button class="btn primary" onclick={() => { deliverDate = todayISO(); deliverOpen = true; }}><Icon name="check" size={20} /> Đã giao</button>
+        {/if}
+        <button class="btn" onclick={() => openPay()}><Icon name="money" size={20} /> Ghi tiền</button>
+      </div>
+      {#if o.status === 'new'}<p class="small muted" style="margin:-4px 0 10px">Ghi tiền cọc → đơn tự chuyển "Đã cọc".</p>{/if}
+    {:else if o.status === 'new'}
       <div class="btn-row" style="margin-bottom:10px">
         <button class="btn primary" onclick={() => { deliverDate = todayISO(); deliverOpen = true; }}><Icon name="check" size={20} /> Đã giao</button>
         <button class="btn" onclick={() => openPay()}><Icon name="money" size={20} /> Ghi tiền</button>
@@ -164,7 +248,7 @@
         <div class="b-main">
           <div class="b-title">Đơn đã huỷ ngày {formatDate(o.cancel.at)}</div>
           Hoàn cho khách {formatVnd(o.cancel.refundAmount)} · giữ lại {formatVnd(o.cancel.retainedFee)}{o.cancel.reason ? ` · Lý do: ${o.cancel.reason}` : ''}.
-          Hàng đã trả về kho.
+          {#if v.items.some((i) => i.source === 'stock')}Hàng lấy từ kho đã trả về kho.{/if}
         </div>
       </div>
     {/if}
@@ -194,7 +278,20 @@
           <div class="row-main">
             <div class="row-title">{it.productName}</div>
             <div class="row-sub">{it.qty} × {formatVnd(it.unitPrice)}{it.productSpec ? ` · ${it.productSpec}` : ''}</div>
-            <div class="row-sub">Giá vốn {formatVnd(it.unitCost)}/cái</div>
+            {#if isProxy}<div class="row-sub"><span class="chip" class:s-new={it.source === 'proxy'}>{ITEM_SOURCE[it.source || 'stock']}</span></div>{/if}
+            {#if it.source === 'proxy'}
+              {#if it.costSource === 'manual'}
+                <div class="row-sub">Giá vốn thật {formatVnd(it.unitCost)}/cái <span class="muted">(tạm tính {formatVnd(it.estUnitCost)})</span></div>
+              {:else}
+                <div class="row-sub">Giá vốn <b>tạm tính</b> {formatVnd(it.unitCost)}/cái <span class="muted">· {estDetail(it)}</span></div>
+                {#if it.estMissingWeight}<div class="row-sub"><span class="chip warn">chưa tính ship</span></div>{/if}
+              {/if}
+              {#if canEditCost && o.status !== 'cancelled'}
+                <button class="btn ghost small" style="margin:2px -12px 0" onclick={() => openCost(it)}>Sửa giá vốn</button>
+              {/if}
+            {:else}
+              <div class="row-sub">Giá vốn {formatVnd(it.unitCost)}/cái</div>
+            {/if}
           </div>
           <div class="row-end num" style="font-weight:600">{formatVnd(it.qty * it.unitPrice)}</div>
         </div>
@@ -208,8 +305,8 @@
       {#if o.status === 'cancelled'}
         <div class="kv"><span>Lời của đơn huỷ (tiền giữ lại)</span><b class="num">{formatVnd(t.profit)}</b></div>
       {:else}
-        <div class="kv"><span>Giá vốn</span><span class="num">{formatVnd(t.cost)}</span></div>
-        <div class="kv"><span>Lời</span><b class="num" class:ok-text={t.profit >= 0} class:danger-text={t.profit < 0}>{formatVnd(t.profit)}</b></div>
+        <div class="kv"><span>Giá vốn{t.costIsEstimate ? ' (tạm tính)' : ''}</span><span class="num">{formatVnd(t.cost)}</span></div>
+        <div class="kv"><span>Lời{t.costIsEstimate ? ' (tạm tính)' : ''}</span><b class="num" class:ok-text={t.profit >= 0} class:danger-text={t.profit < 0}>{formatVnd(t.profit)}</b></div>
       {/if}
     </div>
     {#if o.note}
@@ -243,15 +340,40 @@
     {#if o.status !== 'cancelled'}
       <div class="section-title">Thao tác khác</div>
       <div class="btn-row">
-        {#if o.status === 'delivered'}<button class="btn" onclick={() => backTo('new', 'Mới')}>Chuyển về Mới</button>{/if}
-        {#if o.status === 'completed'}<button class="btn" onclick={() => backTo('delivered', 'Đã giao')}>Chuyển về Đã giao</button>{/if}
-        {#if o.status === 'new'}<button class="btn danger-outline" onclick={openCancel}>Huỷ đơn</button>{/if}
+        {#if prevStatus}<button class="btn" onclick={() => backTo(prevStatus, ORDER_STATUS[prevStatus])}>Chuyển về {ORDER_STATUS[prevStatus]}</button>{/if}
+        {#if canCancel(o)}<button class="btn danger-outline" onclick={openCancel}>Huỷ đơn</button>{/if}
       </div>
     {/if}
   {/if}
 </Page>
 
-<PaymentSheet bind:open={payOpen} orderId={id} payment={editingPayment} suggest={t?.remaining || 0} defaultKind={o?.status === 'new' && t?.paid === 0 ? 'deposit' : 'payment'} />
+<PaymentSheet bind:open={payOpen} orderId={id} payment={editingPayment} suggest={t?.remaining || 0}
+  defaultKind={(o?.type === 'proxy' ? ['new', 'deposited', 'purchased', 'shipping'].includes(o?.status) : o?.status === 'new' && t?.paid === 0) ? 'deposit' : 'payment'} />
+
+<Sheet bind:open={arriveOpen} title="Hàng đã về">
+  <p class="muted" style="margin-top:0">Nhập giá vốn thật từng dòng mua hộ nếu đã biết (không bắt buộc). Bỏ trống thì giữ giá tạm tính.</p>
+  {#each proxyItems as it (it.id)}
+    <label class="field">
+      <span class="label">{it.productName} × {it.qty}</span>
+      <MoneyInput bind:value={arriveCosts[it.id]} placeholder={`Tạm tính ${groupDigits(it.estUnitCost)}`} aria-label="Giá vốn thật mỗi cái — {it.productName}" />
+      <p class="hint">Giá vốn thật mỗi cái{it.estMissingWeight ? ' · tạm tính chưa gồm ship' : ''}</p>
+    </label>
+  {/each}
+  {#snippet footer()}
+    <button class="btn primary" onclick={arrive}>Xác nhận đã về</button>
+  {/snippet}
+</Sheet>
+
+<Sheet open={!!costItem} title="Giá vốn thật" onclose={() => (costItem = null)}>
+  {#if costItem}
+    <p class="muted" style="margin-top:0">{costItem.productName} × {costItem.qty} · tạm tính {formatVnd(costItem.estUnitCost)}/cái</p>
+    <label class="field"><span class="label">Giá vốn thật mỗi cái</span><MoneyInput bind:value={costValue} placeholder={`Tạm tính ${groupDigits(costItem.estUnitCost)}`} /></label>
+  {/if}
+  {#snippet footer()}
+    {#if costItem?.costSource === 'manual'}<button class="btn" onclick={() => saveCost(true)}>Dùng lại tạm tính</button>{/if}
+    <button class="btn primary" onclick={() => saveCost(false)}>Lưu</button>
+  {/snippet}
+</Sheet>
 
 <Sheet bind:open={deliverOpen} title="Đánh dấu đã giao">
   <label class="field"><span class="label">Ngày giao</span><DateField bind:value={deliverDate} /></label>
@@ -266,7 +388,7 @@
 </Sheet>
 
 <Sheet bind:open={cancelOpen} title="Huỷ đơn #{id}">
-  <p class="muted" style="margin-top:0">Hàng của đơn sẽ được trả về đúng lô trong kho. Đơn vẫn được giữ lại để xem lịch sử.</p>
+  <p class="muted" style="margin-top:0">{v?.items.some((i) => i.source === 'stock') ? 'Hàng lấy từ kho sẽ được trả về đúng lô. ' : ''}Đơn vẫn được giữ lại để xem lịch sử.</p>
   {#if t?.paid > 0}
     <label class="field">
       <span class="label">Hoàn cho khách (khách đã trả {formatVnd(t.paid)})</span>

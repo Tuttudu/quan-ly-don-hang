@@ -9,10 +9,13 @@
   import ProductPicker from '../../lib/ui/ProductPicker.svelte';
   import { db } from '../../lib/db/db.js';
   import { useLive } from '../../lib/live.svelte.js';
-  import { createStockOrder, updateStockOrder, getOrderView, computeOrder } from '../../lib/domain/orders.js';
+  import Sheet from '../../lib/ui/Sheet.svelte';
+  import { createOrder, updateOrder, getOrderView, computeOrder, ITEMS_EDITABLE } from '../../lib/domain/orders.js';
   import { planFifo, planCost, sortFifo, sellableLots } from '../../lib/domain/inventory.js';
-  import { formatVnd, formatDate, formatMonthYear, todayISO } from '../../lib/domain/format.js';
-  import { PAYMENT_METHOD, SHIPPING_PAID_BY } from '../../lib/domain/labels.js';
+  import { estimateUnitCost } from '../../lib/domain/proxy.js';
+  import { getSettings, DEFAULT_SETTINGS } from '../../lib/domain/settings.js';
+  import { formatVnd, formatUsd, parseUsdToCents, formatDate, formatMonthYear, todayISO, groupDigits } from '../../lib/domain/format.js';
+  import { PAYMENT_METHOD, SHIPPING_PAID_BY, ITEM_SOURCE } from '../../lib/domain/labels.js';
   import { navigate, goBack } from '../../lib/router.svelte.js';
   import { toast, toastError } from '../../lib/ui/feedback.svelte.js';
 
@@ -21,6 +24,8 @@
 
   let loaded = $state(!editId);
   let status = $state('new');
+  let origType = $state('stock');
+  let initialLinesSig = '';
   let customer = $state(null);
   let orderDate = $state(todayISO());
   let lines = $state([]);
@@ -42,7 +47,14 @@
   let saving = $state(false);
   let lineKey = 0;
 
-  const itemsEditable = $derived(status === 'new');
+  const itemsEditable = $derived(!editId || ITEMS_EDITABLE[origType].includes(status));
+  const hasProxy = $derived(lines.some((l) => l.source === 'proxy'));
+
+  const settings = useLive(getSettings, DEFAULT_SETTINGS);
+  const products = useLive(async () => new Map((await db.products.toArray()).map((p) => [p.id, p])), new Map());
+
+  // Hộp hỏi khi kho không đủ: { line, qty, avail }
+  let split = $state(null);
 
   // Lô hàng + phần đang giữ cho chính đơn này (khi sửa đơn, phần đó được trả lại kho trước)
   const stock = useLive(async () => {
@@ -63,9 +75,22 @@
   function availableOf(productId) {
     return lotsOf(productId).reduce((s, l) => s + l.qtyRemaining, 0);
   }
+  /** Số còn lấy được từ kho cho dòng này (trừ các dòng kho khác cùng sản phẩm trong đơn). */
   function maxFor(line) {
-    const others = lines.filter((l) => l !== line && l.productId === line.productId).reduce((s, l) => s + l.qty, 0);
+    const others = lines.filter((l) => l !== line && l.source === 'stock' && l.productId === line.productId).reduce((s, l) => s + l.qty, 0);
     return Math.max(availableOf(line.productId) - others, 0);
+  }
+  function freeStock(productId) {
+    const used = lines.filter((l) => l.source === 'stock' && l.productId === productId).reduce((s, l) => s + l.qty, 0);
+    return Math.max(availableOf(productId) - used, 0);
+  }
+
+  /** Giá vốn tạm tính của dòng mua hộ (theo Cài đặt hiện tại; khi lưu sẽ được ghi cố định vào đơn). */
+  function estimateOf(line) {
+    const p = products.value.get(line.productId);
+    const usdCents = line.needsUsd ? parseUsdToCents(line.estUsd) : p?.refPriceUsdCents || 0;
+    const e = estimateUnitCost({ usdCents, rate: settings.value.defaultExchangeRate, weightGrams: p?.weightGrams, shipPerKg: settings.value.shipPerKg });
+    return { ...e, usdCents, rate: settings.value.defaultExchangeRate, weightGrams: p?.weightGrams || 0, shipPerKg: settings.value.shipPerKg || 0 };
   }
 
   // Ước tính giá vốn (mô phỏng FIFO trên bản sao các lô)
@@ -75,6 +100,12 @@
     let error = '';
     const lineCosts = [];
     for (const line of lines) {
+      if (line.source === 'proxy') {
+        const c = estimateOf(line).unitCost * line.qty;
+        lineCosts.push(c);
+        cost += c;
+        continue;
+      }
       try {
         const plan = planFifo(pool.filter((l) => l.productId === line.productId), line.qty, {
           preferredLotId: line.preferredLotId ? Number(line.preferredLotId) : null,
@@ -95,17 +126,17 @@
   const totals = $derived(
     computeOrder(
       { status: 'new', discount, shippingFee, shippingPaidBy },
-      lines.map((l, i) => ({ qty: l.qty, unitPrice: l.unitPrice, costTotal: preview.lineCosts[i] ?? 0 })),
+      lines.map((l, i) => ({ qty: l.qty, unitPrice: l.unitPrice, costTotal: preview.lineCosts[i] ?? 0, costIsEstimate: l.source === 'proxy' })),
       [],
     ),
   );
 
-  // Ô "Khách đã trả" chạy theo tổng tiền cho tới khi người dùng tự sửa
+  // Ô "Khách đã trả": đơn hàng sẵn chạy theo tổng tiền; đơn mua hộ để trống, mặc định là Cọc — cho tới khi người dùng tự sửa
   $effect(() => {
-    if (!payTouched) payAmount = totals.total;
+    if (!payTouched) payAmount = hasProxy ? 0 : totals.total;
   });
   $effect(() => {
-    if (!kindTouched) payKind = payAmount > 0 && payAmount < totals.total ? 'deposit' : 'payment';
+    if (!kindTouched) payKind = hasProxy || (payAmount > 0 && payAmount < totals.total) ? 'deposit' : 'payment';
   });
 
   // Nạp dữ liệu khi sửa đơn / khi mở từ trang khách
@@ -119,6 +150,7 @@
           return navigate(`/orders/${editId}`, { replace: true });
         }
         status = v.order.status;
+        origType = v.order.type;
         customer = v.customer;
         orderDate = v.order.orderDate;
         discount = v.order.discount || 0;
@@ -126,16 +158,24 @@
         shippingPaidBy = v.order.shippingPaidBy || 'customer';
         note = v.order.note || '';
         showExtra = !!(discount || shippingFee || note);
-        lines = v.items.map((i) => ({
-          key: ++lineKey,
-          productId: i.productId,
-          productName: i.productName,
-          spec: i.productSpec,
-          qty: i.qty,
-          unitPrice: i.unitPrice,
-          preferredLotId: i.preferredLotId ? String(i.preferredLotId) : '',
-          showLots: !!i.preferredLotId,
-        }));
+        const prods = new Map((await db.products.toArray()).map((p) => [p.id, p]));
+        lines = v.items.map((i) => {
+          const needsUsd = i.source === 'proxy' && !prods.get(i.productId)?.refPriceUsdCents;
+          return {
+            key: ++lineKey,
+            productId: i.productId,
+            productName: i.productName,
+            spec: i.productSpec,
+            qty: i.qty,
+            unitPrice: i.unitPrice,
+            source: i.source === 'proxy' ? 'proxy' : 'stock',
+            preferredLotId: i.preferredLotId ? String(i.preferredLotId) : '',
+            showLots: !!i.preferredLotId,
+            needsUsd,
+            estUsd: needsUsd && i.estUsdCents ? (i.estUsdCents / 100).toString() : '',
+          };
+        });
+        initialLinesSig = linesSig();
         loaded = true;
       } else if (query.customer) {
         customer = (await db.customers.get(Number(query.customer))) || null;
@@ -143,23 +183,100 @@
     })();
   });
 
-  function onPickProduct(p) {
-    const existing = lines.find((l) => l.productId === p.id && !l.preferredLotId);
-    if (existing) {
-      if (existing.qty < maxFor(existing)) existing.qty += 1;
-      else toast(`"${p.name}" chỉ còn ${availableOf(p.id)} trong kho.`, { type: 'error' });
-      return;
-    }
-    lines.push({
+  function linesSig() {
+    return JSON.stringify(lines.map((l) => [l.productId, l.qty, l.unitPrice, l.source, l.preferredLotId, l.needsUsd ? parseUsdToCents(l.estUsd) : 0]));
+  }
+
+  function newLine(p, source, qty = 1, unitPrice = p.defaultPrice || 0) {
+    const prod = products.value.get(p.id) || p;
+    return {
       key: ++lineKey,
       productId: p.id,
-      productName: p.name,
+      productName: p.name ?? p.productName,
       spec: p.spec,
-      qty: 1,
-      unitPrice: p.defaultPrice || 0,
+      qty,
+      unitPrice,
+      source,
       preferredLotId: '',
       showLots: false,
-    });
+      needsUsd: source === 'proxy' && !prod.refPriceUsdCents,
+      estUsd: '',
+    };
+  }
+
+  /** Thêm số lượng mua hộ cho sản phẩm: cộng vào dòng mua hộ sẵn có, hoặc thêm dòng mới ngay sau dòng `after`. */
+  function addProxyQty(line, qty, after = null) {
+    const existing = lines.find((l) => l !== line && l.source === 'proxy' && l.productId === line.productId);
+    if (existing) {
+      existing.qty += qty;
+      return;
+    }
+    const nl = newLine({ id: line.productId, name: line.productName, spec: line.spec }, 'proxy', qty, line.unitPrice);
+    const idx = after ? lines.indexOf(after) : -1;
+    if (idx >= 0) lines.splice(idx + 1, 0, nl);
+    else lines.push(nl);
+  }
+
+  function onPickProduct(p) {
+    if (freeStock(p.id) >= 1) {
+      const existing = lines.find((l) => l.productId === p.id && l.source === 'stock' && !l.preferredLotId);
+      if (existing) existing.qty += 1;
+      else lines.push(newLine(p, 'stock'));
+      return;
+    }
+    const existing = lines.find((l) => l.productId === p.id && l.source === 'proxy');
+    if (existing) existing.qty += 1;
+    else lines.push(newLine(p, 'proxy'));
+    if (!lines.some((l) => l.productId === p.id && l.source === 'stock')) toast(`"${p.name}" hết hàng trong kho → Mua hộ`);
+    else toast(`Kho đã hết "${p.name}" → thêm vào phần mua hộ`);
+  }
+
+  /** Dòng lấy từ kho vượt số tồn → hỏi tách / chuyển mua hộ. */
+  function checkStock(line) {
+    if (line.source !== 'stock') return;
+    const avail = maxFor(line);
+    if (line.qty <= avail) return;
+    if (avail === 0) {
+      line.source = 'proxy';
+      line.preferredLotId = '';
+      line.needsUsd = !products.value.get(line.productId)?.refPriceUsdCents;
+      toast(`"${line.productName}" hết hàng trong kho → Mua hộ`);
+      return;
+    }
+    split = { line, qty: line.qty, avail };
+  }
+
+  function setSource(line, source) {
+    if (line.source === source) return;
+    if (source === 'proxy') {
+      line.source = 'proxy';
+      line.preferredLotId = '';
+      line.showLots = false;
+      line.needsUsd = !products.value.get(line.productId)?.refPriceUsdCents;
+      return;
+    }
+    line.source = 'stock';
+    checkStock(line);
+  }
+
+  function resolveSplit(choice) {
+    const { line, qty, avail } = split;
+    split = null;
+    if (choice === 'split') {
+      line.source = 'stock';
+      line.qty = avail;
+      addProxyQty(line, qty - avail, line);
+    } else if (choice === 'proxy') {
+      line.source = 'proxy';
+      line.qty = qty;
+      line.preferredLotId = '';
+      line.showLots = false;
+      line.needsUsd = !products.value.get(line.productId)?.refPriceUsdCents;
+    } else {
+      // Đóng hộp mà không chọn → chỉ lấy phần kho còn
+      line.source = 'stock';
+      line.qty = avail;
+    }
   }
 
   function lotLabel(l) {
@@ -172,6 +289,8 @@
     if (!customer) return toastError(new Error('Vui lòng chọn khách hàng.'));
     if (!lines.length) return toastError(new Error('Đơn cần ít nhất một sản phẩm.'));
     if (itemsEditable && preview.error) return toastError(new Error(preview.error));
+    const badUsd = lines.find((l) => l.source === 'proxy' && l.needsUsd && l.estUsd.trim() && parseUsdToCents(l.estUsd) <= 0);
+    if (badUsd) return toastError(new Error(`Giá USD của "${badUsd.productName}" không hợp lệ.`));
     saving = true;
     try {
       const input = {
@@ -182,21 +301,24 @@
         shippingFee,
         shippingPaidBy,
       };
-      if (itemsEditable) {
+      // Khi sửa đơn: chỉ gửi dòng hàng nếu có thay đổi (tránh tính lại giá vốn tạm tính không cần thiết)
+      if (itemsEditable && (!editId || linesSig() !== initialLinesSig)) {
         input.items = lines.map((l) => ({
           productId: l.productId,
           qty: l.qty,
           unitPrice: l.unitPrice,
-          preferredLotId: l.preferredLotId ? Number(l.preferredLotId) : null,
+          source: l.source,
+          preferredLotId: l.source === 'stock' && l.preferredLotId ? Number(l.preferredLotId) : null,
+          estUsdCents: l.source === 'proxy' && l.needsUsd && parseUsdToCents(l.estUsd) > 0 ? parseUsdToCents(l.estUsd) : null,
         }));
       }
       if (editId) {
-        await updateStockOrder(editId, input);
+        await updateOrder(editId, input);
         toast('Đã lưu đơn');
         goBack(`/orders/${editId}`);
       } else {
         if (payAmount > 0) input.payment = { amount: payAmount, kind: payKind, method: payMethod, date: orderDate };
-        const id = await createStockOrder(input);
+        const id = await createOrder(input);
         toast(`Đã tạo đơn #${id}`);
         navigate(`/orders/${id}`, { replace: true });
       }
@@ -208,7 +330,7 @@
   }
 </script>
 
-<Page title={editId ? `Sửa đơn #${editId}` : 'Đơn hàng sẵn mới'} back={editId ? `/orders/${editId}` : '/orders'} noNav>
+<Page title={editId ? `Sửa đơn #${editId}` : 'Đơn mới'} back={editId ? `/orders/${editId}` : '/orders'} noNav>
   {#if loaded}
     <!-- Khách hàng -->
     <div class="section-title">Khách hàng</div>
@@ -226,17 +348,18 @@
 
     <!-- Sản phẩm -->
     <div class="section-title">
-      <span>Sản phẩm (lấy từ kho)</span>
-      {#if !itemsEditable}<span class="chip">Đã giao — không sửa được</span>{/if}
+      <span>Sản phẩm {#if hasProxy}<span class="chip s-new">Mua hộ</span>{/if}</span>
+      {#if !itemsEditable}<span class="chip">{origType === 'proxy' ? 'Đã đặt mua' : 'Đã giao'} — không sửa được</span>{/if}
     </div>
     {#each lines as line, i (line.key)}
+      {@const est = line.source === 'proxy' ? estimateOf(line) : null}
       <div class="card line">
         <div class="hstack" style="align-items:flex-start">
           <div class="row-main">
             <div class="row-title">{line.productName}</div>
             <div class="row-sub">
-              {line.spec || ''}{line.spec ? ' · ' : ''}Tồn {availableOf(line.productId)}
-              {#if preview.lineCosts[i] != null && line.qty}· vốn {formatVnd(Math.round(preview.lineCosts[i] / line.qty))}/cái{/if}
+              {line.spec || ''}{line.spec ? ' · ' : ''}<span class:danger-text={availableOf(line.productId) === 0}>{availableOf(line.productId) > 0 ? `Tồn ${availableOf(line.productId)}` : 'Hết hàng'}</span>
+              {#if line.source === 'stock' && preview.lineCosts[i] != null && line.qty}· vốn {formatVnd(Math.round(preview.lineCosts[i] / line.qty))}/cái{/if}
             </div>
           </div>
           {#if itemsEditable}
@@ -246,11 +369,18 @@
           {/if}
         </div>
         {#if itemsEditable}
+          <div class="seg src-seg" role="radiogroup" aria-label="Nguồn hàng">
+            <button type="button" role="radio" aria-checked={line.source === 'stock'} class:on={line.source === 'stock'}
+              disabled={line.source !== 'stock' && freeStock(line.productId) === 0}
+              onclick={() => setSource(line, 'stock')}>{ITEM_SOURCE.stock}</button>
+            <button type="button" role="radio" aria-checked={line.source === 'proxy'} class:on={line.source === 'proxy'}
+              onclick={() => setSource(line, 'proxy')}>{ITEM_SOURCE.proxy}</button>
+          </div>
           <div class="line-inputs">
-            <Stepper bind:value={line.qty} min={1} max={Math.max(maxFor(line), 1)} />
+            <Stepper bind:value={line.qty} min={1} onchange={() => checkStock(line)} />
             <div style="flex:1"><MoneyInput bind:value={line.unitPrice} aria-label="Giá bán" /></div>
           </div>
-          {#if lotsOf(line.productId).length > 1 || line.showLots}
+          {#if line.source === 'stock' && (lotsOf(line.productId).length > 1 || line.showLots)}
             {#if line.showLots}
               <label class="field" style="margin:10px 0 0">
                 <span class="label">Lấy từ lô</span>
@@ -265,17 +395,38 @@
               <button class="btn ghost small" style="margin:6px -12px 0" onclick={() => (line.showLots = true)}>Chọn lô khác…</button>
             {/if}
           {/if}
+          {#if line.source === 'proxy' && line.needsUsd}
+            <label class="field" style="margin:10px 0 0">
+              <span class="label">Giá mua USD (sản phẩm chưa có giá tham khảo)</span>
+              <input class="input money" bind:value={line.estUsd} inputmode="decimal" autocomplete="off" placeholder="0.00" />
+            </label>
+          {/if}
         {:else}
-          <div class="muted" style="margin-top:6px">{line.qty} × {formatVnd(line.unitPrice)}</div>
+          <div class="muted" style="margin-top:6px">{ITEM_SOURCE[line.source]} · {line.qty} × {formatVnd(line.unitPrice)}</div>
+        {/if}
+        {#if est && itemsEditable}
+          <div class="est small">
+            <div>
+              Vốn <b>tạm tính</b>: {formatUsd(est.usdCents)} × {groupDigits(est.rate)}{#if !est.missingWeight} + {(est.weightGrams / 1000).toLocaleString('vi-VN')}kg × {groupDigits(est.shipPerKg)}{/if}
+              = <b class="num">{formatVnd(est.unitCost)}</b>/cái
+            </div>
+            {#if est.missingUsd}<span class="chip danger">chưa có giá USD</span>{/if}
+            {#if est.missingWeight}<span class="chip warn">chưa tính ship</span>{/if}
+          </div>
         {/if}
         <div class="kv" style="padding-bottom:0"><span>Thành tiền</span><b class="num">{formatVnd(line.qty * line.unitPrice)}</b></div>
-        {#if itemsEditable && line.qty > maxFor(line)}
+        {#if itemsEditable && line.source === 'stock' && line.qty > maxFor(line)}
           <div class="small danger-text">Vượt số tồn ({maxFor(line)}).</div>
         {/if}
       </div>
     {/each}
     {#if itemsEditable}
       <button class="btn block" onclick={() => (pickProduct = true)}><Icon name="plus" size={20} /> Thêm sản phẩm</button>
+    {/if}
+    {#if itemsEditable && hasProxy && !settings.value.shipPerKg}
+      <div class="banner warn" style="margin-top:10px">
+        <div class="b-main">Chưa đặt <b>phí ship ước tính (VND/kg)</b> trong <a href="#/settings">Cài đặt</a> — giá vốn tạm tính chưa gồm ship.</div>
+      </div>
     {/if}
 
     <!-- Giảm giá, phí giao, ghi chú -->
@@ -303,7 +454,7 @@
       {#if discount}<div class="kv"><span>Giảm giá</span><span class="num">−{formatVnd(discount)}</span></div>{/if}
       {#if totals.shippingCharged}<div class="kv"><span>Phí giao</span><span class="num">{formatVnd(totals.shippingCharged)}</span></div>{/if}
       <div class="kv total"><span>Khách phải trả</span><span class="num">{formatVnd(totals.total)}</span></div>
-      <div class="kv small"><span>Giá vốn (ước tính) · Lời</span><span class="num">{formatVnd(totals.cost)} · <b class:danger-text={totals.profit < 0} class:ok-text={totals.profit >= 0}>{formatVnd(totals.profit)}</b></span></div>
+      <div class="kv small"><span>{hasProxy ? 'Giá vốn · Lời (tạm tính)' : 'Giá vốn (ước tính) · Lời'}</span><span class="num">{formatVnd(totals.cost)} · <b class:danger-text={totals.profit < 0} class:ok-text={totals.profit >= 0}>{formatVnd(totals.profit)}</b></span></div>
     </div>
 
     <!-- Tiền khách trả ngay -->
@@ -343,9 +494,40 @@
 </div>
 
 <CustomerPicker bind:open={pickCustomer} onpick={(c) => (customer = c)} />
-<ProductPicker bind:open={pickProduct} onpick={onPickProduct} stockOnly title="Thêm sản phẩm từ kho" />
+<ProductPicker bind:open={pickProduct} onpick={onPickProduct} title="Thêm sản phẩm" outOfStockHint="sẽ mua hộ" />
+
+<Sheet open={!!split} title="Kho không đủ hàng" onclose={() => split && resolveSplit('cancel')}>
+  {#if split}
+    <p style="margin-top:0">Khách lấy <b>{split.qty}</b> "{split.line.productName}", kho chỉ còn <b>{split.avail}</b>.</p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="btn primary block" onclick={() => resolveSplit('split')}>Lấy {split.avail} từ kho + mua hộ {split.qty - split.avail}?</button>
+      <button class="btn block" onclick={() => resolveSplit('proxy')}>Mua hộ cả {split.qty}</button>
+      <button class="btn ghost block" onclick={() => resolveSplit('cancel')}>Chỉ lấy {split.avail} từ kho</button>
+    </div>
+  {/if}
+</Sheet>
 
 <style>
+  .src-seg {
+    margin-top: 10px;
+  }
+  .src-seg button:disabled {
+    opacity: 0.4;
+  }
+  .est {
+    margin-top: 8px;
+    padding: 8px 10px;
+    background: var(--surface-2);
+    border-radius: 8px;
+    color: var(--ink-2);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+  }
+  .est > div {
+    flex-basis: 100%;
+  }
   .line-inputs {
     display: flex;
     gap: 10px;

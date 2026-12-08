@@ -11,6 +11,7 @@ mkdirSync(SHOTS, { recursive: true });
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ ...devices['iPhone 13'], acceptDownloads: true });
+await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(BASE).origin });
 const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
@@ -111,6 +112,95 @@ await expectText('Tổng chia vào đơn');
 await shot('thu-no-gop');
 await tapText('Ghi 600.000');
 await expectText('1.000.000 ₫'); // còn nợ
+
+step('Mua hộ: cài đặt tỷ giá 25.000, phí ship 300.000/kg');
+await page.goto(BASE + '#/settings');
+await fillMoney(page.locator('.field', { hasText: 'Tỷ giá USD' }).locator('input'), 25000);
+await fillMoney(page.locator('.field', { hasText: 'Phí ship ước tính' }).locator('input'), 300000);
+await tapText('Lưu cài đặt');
+await expectText('Đã lưu cài đặt');
+
+step('Mua hộ: thêm Collagen (300g, $20, kho 1) và Vitamin D3 ($10, chưa có cân nặng, hết hàng)');
+for (const [name, usd, grams, price] of [['Collagen Peptides', '20', '300', 900000], ['Vitamin D3', '10', '', 300000]]) {
+  await page.goto(BASE + '#/products/new');
+  await page.getByLabel('Tên sản phẩm *').fill(name);
+  await fillMoney(page.locator('.field', { hasText: 'Giá bán mặc định' }).locator('input'), price);
+  await page.getByLabel('Giá mua tham khảo (USD)').fill(usd);
+  if (grams) await page.getByLabel('Cân nặng (gram)').fill(grams);
+  await tapText('Lưu');
+  await expectText(name);
+}
+await page.goto(BASE + '#/inventory/new-lot');
+await tapText('Chọn sản phẩm');
+await page.getByRole('dialog').getByRole('button', { name: /Collagen/ }).click();
+await page.getByLabel('Số lượng').fill('1');
+await page.getByLabel('Số lượng').blur();
+await fillMoney(page.locator('.field', { hasText: 'Giá vốn mỗi đơn vị' }).locator('input'), 500000);
+await tapText('Nhập kho');
+await expectText('Các lô');
+
+step('Mua hộ: tạo đơn — Collagen ×3 (kho còn 1 → tách), Vitamin D3 hết hàng → tự Mua hộ');
+await page.goto(BASE + '#/orders/new');
+await tapText('Chọn khách');
+await page.getByRole('dialog').getByRole('button', { name: /Chị Hồng/ }).click();
+await tapText('Thêm sản phẩm');
+await expectText('Hết hàng · sẽ mua hộ');
+await page.getByRole('dialog').getByRole('button', { name: /Collagen/ }).click();
+await page.getByRole('button', { name: 'Tăng' }).first().click();
+await expectText('Kho không đủ hàng');
+await shot('mua-ho-hoi-tach');
+await page.getByRole('dialog').getByRole('button', { name: 'Lấy 1 từ kho + mua hộ 1?' }).click();
+await page.getByRole('button', { name: 'Tăng' }).nth(1).click(); // dòng mua hộ: 1 → 2
+await tapText('Thêm sản phẩm');
+await page.getByRole('dialog').getByRole('button', { name: /Vitamin D3/ }).click();
+await expectText('chưa tính ship');
+// Collagen: $20 × 25.000 + 0,3kg × 300.000 = 590.000
+await expectText('590.000 ₫');
+await expectText('Lời (tạm tính)');
+const proxyPay = page.getByLabel('Số tiền khách đã trả');
+if ((await proxyPay.inputValue()) !== '') throw new Error('Đơn mua hộ: ô tiền khách trả phải để trống');
+await fillMoney(proxyPay, 500000);
+await shot('mua-ho-tao-don');
+await tapText('Tạo đơn');
+await expectText('Đã cọc');
+await expectText('tạm tính');
+await shot('mua-ho-chi-tiet');
+const proxyOrderUrl = page.url();
+
+step('Mua hộ: lọc "Mua hộ chưa đặt mua", copy danh sách');
+await page.goto(BASE + '#/orders');
+await tapText('Mua hộ chưa đặt mua');
+await expectText('Cần mua');
+await tapText('Copy danh sách');
+await expectText('Đã copy danh sách cần mua');
+const clip = await page.evaluate(() => navigator.clipboard.readText());
+console.log('  ' + clip.replace(/\n/g, '\n  '));
+if (!clip.includes('Collagen Peptides: 2 (~$40.00)') || !clip.includes('Vitamin D3: 1 (~$10.00)') || !clip.includes('Tiền ước tính: ~$50.00'))
+  throw new Error('Văn bản "Cần mua" không đúng');
+await shot('mua-ho-can-mua');
+
+step('Mua hộ: đánh dấu đã đặt mua (có ô tích)');
+await tapText('Đánh dấu đã đặt mua');
+await expectText('Bỏ tích những đơn');
+await shot('mua-ho-danh-dau');
+await page.getByRole('dialog').getByRole('button', { name: 'Xác nhận 1 đơn' }).click();
+await expectText('Đã chuyển 1 đơn');
+
+step('Mua hộ: Đang về → Đã về (nhập giá vốn thật cho Collagen)');
+await page.goto(proxyOrderUrl);
+await expectText('Đã đặt mua');
+await page.getByRole('button', { name: 'Đang về' }).first().click();
+await expectText('Đã chuyển sang Đang về');
+await page.getByRole('button', { name: 'Đã về' }).first().click();
+await expectText('Hàng đã về');
+await fillMoney(page.getByLabel('Giá vốn thật mỗi cái — Collagen Peptides'), 560000);
+await shot('mua-ho-da-ve');
+await tapText('Xác nhận đã về');
+await expectText('đã ghi giá vốn thật cho 1 dòng');
+await expectText('Giá vốn thật 560.000 ₫/cái');
+await shot('mua-ho-gia-von-that');
+await page.goto(BASE + '#/orders');
+await tapText('Đang xử lý'); // trả bộ lọc về mặc định (bộ lọc được nhớ trong phiên)
 
 step('Sao lưu (tải xuống)');
 await page.goto(BASE + '#/backup');
