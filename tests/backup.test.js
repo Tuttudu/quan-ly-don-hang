@@ -80,6 +80,15 @@ describe('sao lưu → khôi phục', () => {
     expect((await db.customers.toArray())[0].name).toBe('Khách mới chưa sao lưu');
   });
 
+  it('khôi phục được cả khi dữ liệu bị bọc Proxy (như state của Svelte)', async () => {
+    await seedRich();
+    const text = serializeBackup(await exportBackup());
+    await resetDb();
+    const deepProxy = (o) => (o && typeof o === 'object' ? new Proxy(Array.isArray(o) ? o.map(deepProxy) : Object.fromEntries(Object.entries(o).map(([k, v]) => [k, deepProxy(v)])), {}) : o);
+    await restoreBackup(deepProxy(parseBackup(text).backup));
+    expect(await db.orders.count()).toBe(2);
+  });
+
   it('từ chối file sai', () => {
     expect(() => parseBackup('không phải json')).toThrow(/JSON/);
     expect(() => parseBackup('{"foo":1}')).toThrow(/không phải bản sao lưu/);

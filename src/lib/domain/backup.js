@@ -75,7 +75,9 @@ export async function restoreBackup(backup, { keepSafetyCopy = true } = {}) {
       await safetyDb.snapshots.add({ takenAt: Date.now(), backup: current });
     });
   }
-  const data = applyMigrations(backup.data, Number(backup.schemaVersion), SCHEMA_VERSION);
+  // Sao chép thành object thuần (phòng khi nhận vào object bị bọc proxy từ giao diện — IndexedDB không lưu được proxy).
+  const plain = JSON.parse(JSON.stringify(backup.data));
+  const data = applyMigrations(plain, Number(backup.schemaVersion), SCHEMA_VERSION);
   await db.transaction('rw', TABLES.map((t) => db.table(t)), async () => {
     for (const t of TABLES) {
       await db.table(t).clear();
