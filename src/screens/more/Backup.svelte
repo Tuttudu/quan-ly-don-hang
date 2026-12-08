@@ -131,7 +131,7 @@
       <div class="kv"><span>Số đơn</span><b>{pending.summary.orders}</b></div>
       <div class="kv"><span>Số khách</span><b>{pending.summary.customers}</b></div>
       <div class="kv"><span>Số sản phẩm</span><b>{pending.summary.products}</b></div>
-      <div class="kv"><span>Lô kho · giao dịch</span><b>{pending.summary.lots} · {pending.summary.payments}</b></div>
+      <div class="kv"><span>Đợt mua · giao dịch</span><b>{pending.summary.batches} · {pending.summary.payments}</b></div>
     </div>
     <div class="banner danger"><div class="b-main"><b>Toàn bộ dữ liệu hiện tại sẽ bị thay thế</b> bằng dữ liệu trong file.{#if prepared.value}{' '}(Hiện có {prepared.value.counts.orders} đơn, {prepared.value.counts.customers} khách.){/if} App sẽ tự giữ một bản dữ liệu hiện tại để bạn có thể hoàn tác.</div></div>
   {/if}

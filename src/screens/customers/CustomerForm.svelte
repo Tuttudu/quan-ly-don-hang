@@ -1,6 +1,7 @@
 <script>
   import Page from '../../lib/ui/Page.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
+  import AddressFields from '../../lib/ui/AddressFields.svelte';
   import { db } from '../../lib/db/db.js';
   import { saveCustomer, deleteCustomer } from '../../lib/domain/catalog.js';
   import { navigate, goBack } from '../../lib/router.svelte.js';
@@ -8,7 +9,7 @@
 
   let { params = {} } = $props();
   const id = params.id ? Number(params.id) : null;
-  let c = $state({ name: '', phone: '', social: '', address: '', note: '' });
+  let c = $state({ name: '', phone: '', social: '', street: '', ward: '', province: '', note: '' });
   let loaded = $state(!id);
 
   $effect(() => {
@@ -44,7 +45,7 @@
       <label class="field"><span class="label">Tên khách *</span><input class="input" bind:value={c.name} autocomplete="off" /></label>
       <label class="field"><span class="label">Số điện thoại</span><input class="input" bind:value={c.phone} inputmode="tel" autocomplete="off" /></label>
       <label class="field"><span class="label">Link Facebook / Zalo</span><input class="input" bind:value={c.social} inputmode="url" autocapitalize="off" autocomplete="off" placeholder="https://facebook.com/... hoặc zalo.me/..." /></label>
-      <label class="field"><span class="label">Địa chỉ</span><textarea class="input" bind:value={c.address} rows="2"></textarea></label>
+      <AddressFields bind:value={c} />
       <label class="field" style="margin-bottom:0"><span class="label">Ghi chú</span><textarea class="input" bind:value={c.note} rows="2"></textarea></label>
     </div>
     {#if id}

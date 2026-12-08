@@ -5,19 +5,13 @@
   import { db } from '../../lib/db/db.js';
   import { useLive } from '../../lib/live.svelte.js';
   import { searchProducts } from '../../lib/domain/catalog.js';
-  import { sellableLots } from '../../lib/domain/inventory.js';
   import { formatVnd, formatUsd } from '../../lib/domain/format.js';
   import { navigate } from '../../lib/router.svelte.js';
 
   let q = $state('');
   let showHidden = $state(false);
 
-  const data = useLive(async () => {
-    const [products, lots] = await Promise.all([db.products.toArray(), db.stockLots.toArray()]);
-    const stock = new Map();
-    for (const l of sellableLots(lots)) stock.set(l.productId, (stock.get(l.productId) || 0) + l.qtyRemaining);
-    return { products, stock };
-  }, { products: [], stock: new Map() });
+  const data = useLive(async () => ({ products: await db.products.toArray() }), { products: [] });
 
   const hiddenCount = $derived(data.value.products.filter((p) => p.hidden).length);
   const shown = $derived(
@@ -45,7 +39,7 @@
           </div>
           <div class="row-end">
             <div class="num">{formatVnd(p.defaultPrice)}</div>
-            <div class="small muted">Tồn {data.value.stock.get(p.id) || 0}</div>
+            {#if p.stockQty > 0}<div class="small ok-text">Kho dư {p.stockQty}</div>{/if}{#if !p.weightGrams}<div class="small accent-text">chưa có cân nặng</div>{/if}
           </div>
           <span class="chev"><Icon name="chev" /></span>
         </button>

@@ -7,18 +7,19 @@
   import OrderList from './screens/orders/OrderList.svelte';
   import OrderForm from './screens/orders/OrderForm.svelte';
   import OrderDetail from './screens/orders/OrderDetail.svelte';
-  import Shipments from './screens/shipments/Shipments.svelte';
+  import Gom from './screens/gom/Gom.svelte';
+  import BatchList from './screens/batches/BatchList.svelte';
+  import BatchDetail from './screens/batches/BatchDetail.svelte';
+  import Spx from './screens/spx/Spx.svelte';
   import InventoryList from './screens/inventory/InventoryList.svelte';
   import InventoryProduct from './screens/inventory/InventoryProduct.svelte';
-  import LotForm from './screens/inventory/LotForm.svelte';
   import CustomerList from './screens/customers/CustomerList.svelte';
   import CustomerDetail from './screens/customers/CustomerDetail.svelte';
   import CustomerForm from './screens/customers/CustomerForm.svelte';
-  import BulkCollect from './screens/customers/BulkCollect.svelte';
   import More from './screens/more/More.svelte';
   import ProductList from './screens/more/ProductList.svelte';
   import ProductForm from './screens/more/ProductForm.svelte';
-  import Unpaid from './screens/more/Unpaid.svelte';
+  import Reports from './screens/reports/Reports.svelte';
   import Backup from './screens/more/Backup.svelte';
   import Settings from './screens/more/Settings.svelte';
 
@@ -28,23 +29,23 @@
     ['/orders/new', OrderForm, false],
     ['/orders/:id', OrderDetail, true],
     ['/orders/:id/edit', OrderForm, false],
-    ['/shipments', Shipments, true],
+    ['/gom', Gom, true],
+    ['/batches', BatchList, true],
+    ['/batches/:id', BatchDetail, true],
+    ['/spx', Spx, true],
     ['/inventory', InventoryList, true],
-    ['/inventory/new-lot', LotForm, false],
-    ['/inventory/lot/:lotId/edit', LotForm, false],
-    ['/inventory/product/:id', InventoryProduct, true],
+    ['/inventory/:id', InventoryProduct, true],
     ['/customers', CustomerList, true],
     ['/customers/new', CustomerForm, false],
     ['/customers/:id', CustomerDetail, true],
     ['/customers/:id/edit', CustomerForm, false],
-    ['/customers/:id/collect', BulkCollect, false],
     ['/more', More, true],
     ['/products', ProductList, true],
     ['/products/new', ProductForm, false],
     ['/products/:id', ProductForm, false],
-    ['/unpaid', Unpaid, true],
+    ['/reports', Reports, true],
     ['/backup', Backup, true],
-    ['/settings', Settings, true],
+    ['/settings', Settings, false],
   ];
 
   const current = $derived.by(() => {

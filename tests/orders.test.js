@@ -1,165 +1,164 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { db } from '../src/lib/db/db.js';
 import {
-  computeOrder, createStockOrder, getOrderView, addPayment, deletePayment, setOrderStatus, cancelStockOrder, refundOverpaid, updateStockOrder,
+  createOrder, updateOrder, getOrderView, computeOrder, defaultDeposit, setOrdersStatus, addPayment, recordCod, cancelOrder, confirmMessage, orderCode,
 } from '../src/lib/domain/orders.js';
 import { resetDb, seedBasic } from './helpers.js';
 
-describe('computeOrder (thuần)', () => {
-  const items = [
-    { qty: 2, unitPrice: 300000, costTotal: 200000 },
-    { qty: 1, unitPrice: 150000, unitCost: 90000 },
-  ];
-  it('tổng tiền, đã trả, còn phải thu, lời', () => {
+const stockOf = async (id) => (await db.products.get(id)).stockQty;
+
+describe('tính tiền', () => {
+  it('cọc mặc định = mức cọc × tổng số sản phẩm', () => {
+    expect(defaultDeposit([{ qty: 2 }, { qty: 3 }], 100000)).toBe(500000);
+    expect(defaultDeposit([], 100000)).toBe(0);
+  });
+
+  it('COD = tổng (gồm ship khách trả) − đã trả', () => {
     const t = computeOrder(
-      { status: 'new', discount: 50000, shippingFee: 30000, shippingPaidBy: 'customer' },
-      items,
-      [
-        { kind: 'deposit', amount: 200000 },
-        { kind: 'payment', amount: 300000 },
-        { kind: 'refund', amount: 100000 },
-      ],
+      { status: 'new', discount: 20000, shippingFee: 30000, shippingPaidBy: 'customer' },
+      [{ productId: 1, qty: 2, unitPrice: 350000, fromStockQty: 0, receivedQty: 0 }],
+      [{ kind: 'deposit', amount: 200000 }],
     );
-    expect(t.subtotal).toBe(750000);
-    expect(t.total).toBe(750000 - 50000 + 30000);
-    expect(t.paid).toBe(400000);
-    expect(t.remaining).toBe(330000);
-    expect(t.overpaid).toBe(0);
-    expect(t.cost).toBe(290000);
-    expect(t.profit).toBe(750000 - 50000 - 290000); // phí giao khách trả không tính vào lời
+    expect(t.total).toBe(700000 - 20000 + 30000);
+    expect(t.paid).toBe(200000);
+    expect(t.cod).toBe(510000);
   });
-  it('phí giao mình chịu: không cộng vào tiền khách, trừ vào lời', () => {
-    const t = computeOrder({ status: 'new', discount: 0, shippingFee: 30000, shippingPaidBy: 'me' }, items, []);
-    expect(t.total).toBe(750000);
-    expect(t.profit).toBe(750000 - 290000 - 30000);
-  });
-  it('khách trả dư', () => {
-    const t = computeOrder({ status: 'new' }, [{ qty: 1, unitPrice: 100000 }], [{ kind: 'payment', amount: 120000 }]);
-    expect(t.remaining).toBe(0);
-    expect(t.overpaid).toBe(20000);
-  });
-  it('đơn huỷ: không còn nợ, lời = tiền giữ lại', () => {
+
+  it('ship mình trả: không cộng vào tổng, trừ vào lời', () => {
     const t = computeOrder(
-      { status: 'cancelled' },
-      items,
-      [{ kind: 'deposit', amount: 200000 }, { kind: 'refund', amount: 150000 }],
+      { status: 'ready', discount: 0, shippingFee: 30000, shippingPaidBy: 'me' },
+      [{ productId: 1, qty: 1, unitPrice: 350000, fromStockQty: 1, stockCostTotal: 250000, receivedQty: 0 }],
+      [],
     );
-    expect(t.remaining).toBe(0);
-    expect(t.total).toBe(0);
-    expect(t.profit).toBe(50000);
+    expect(t.total).toBe(350000);
+    expect(t.cod).toBe(350000);
+    expect(t.profit).toBe(350000 - 250000 - 30000);
+    expect(t.costKnown).toBe(true);
+  });
+
+  it('chưa có giá vốn → tạm tính theo giá USD × tỷ giá, hoặc báo thiếu', () => {
+    const items = [{ productId: 1, qty: 2, unitPrice: 350000, fromStockQty: 0, receivedQty: 0 }];
+    const order = { status: 'new', discount: 0, shippingFee: 0 };
+    expect(computeOrder(order, items, []).costKnown).toBe(false);
+    const t = computeOrder(order, items, [], { estimateUnitCost: () => 255000 });
+    expect(t.costIsEstimate).toBe(true);
+    expect(t.profit).toBe(700000 - 510000);
   });
 });
 
-describe('đơn hàng sẵn (DB)', () => {
-  let s;
-  beforeEach(async () => {
-    await resetDb();
-    s = await seedBasic();
-  });
+describe('lên đơn', () => {
+  beforeEach(resetDb);
 
-  it('ghi tiền ngay khi tạo đơn, và nhớ sản phẩm hay bán', async () => {
-    const id = await createStockOrder({
+  it('đơn mua: trạng thái Mới, ghi cọc, sao chép địa chỉ giao từ khách', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({
       customerId: s.customerId,
-      items: [{ productId: s.productId, qty: 1, unitPrice: 350000 }],
-      payment: { amount: 350000, kind: 'payment', method: 'transfer' },
+      items: [{ productId: s.vitD, qty: 2, unitPrice: 250000 }],
+      shippingFee: 30000,
+      payment: { amount: 200000, kind: 'deposit' },
     });
     const v = await getOrderView(id);
-    expect(v.totals.paid).toBe(350000);
-    expect(v.totals.remaining).toBe(0);
-    expect(v.payments[0].customerId).toBe(s.customerId);
-    expect((await db.products.get(s.productId)).saleCount).toBe(1);
+    expect(v.order.status).toBe('new');
+    expect(v.order.ship).toMatchObject({ name: 'Chị Lan', phone: '0901234567', ward: 'Phường Sài Gòn', province: 'Thành phố Hồ Chí Minh' });
+    expect(v.totals.cod).toBe(500000 + 30000 - 200000);
+    expect(orderCode(id)).toBe('DH0001');
+    expect(confirmMessage(v)).toContain('COD còn lại: 330.000 ₫');
   });
 
-  it('giao xong + thu đủ thì tự Hoàn tất; hoàn tiền lại thì quay về Đã giao', async () => {
-    const id = await createStockOrder({ customerId: s.customerId, items: [{ productId: s.productId, qty: 1, unitPrice: 350000 }] });
-    await setOrderStatus(id, 'delivered', { date: '2026-12-01' });
-    let o = await db.orders.get(id);
-    expect(o.status).toBe('delivered');
-    expect(o.deliveredAt).toBe('2026-12-01');
-    const pid = await addPayment({ orderId: id, amount: 350000, kind: 'payment', method: 'cash' });
-    expect((await db.orders.get(id)).status).toBe('completed');
-    await deletePayment(pid);
-    expect((await db.orders.get(id)).status).toBe('delivered');
+  it('lấy đủ từ kho dư → trừ kho, vào thẳng "Đã có hàng", giá vốn = giá vốn gần nhất', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 2, unitPrice: 350000, fromStockQty: 2 }] });
+    const v = await getOrderView(id);
+    expect(v.order.status).toBe('ready');
+    expect(await stockOf(s.omega)).toBe(0);
+    expect(v.items[0].stockCostTotal).toBe(600000);
+    expect(v.totals.profit).toBe(700000 - 600000);
   });
 
-  it('đã thu đủ trước rồi mới giao → Hoàn tất luôn', async () => {
-    const id = await createStockOrder({
-      customerId: s.customerId,
-      items: [{ productId: s.productId, qty: 1, unitPrice: 350000 }],
-      payment: { amount: 350000, kind: 'payment', method: 'transfer' },
-    });
-    await setOrderStatus(id, 'delivered');
-    expect((await db.orders.get(id)).status).toBe('completed');
+  it('lấy một phần từ kho dư → vẫn Mới; không lấy quá số tồn', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 3, unitPrice: 350000, fromStockQty: 2 }] });
+    expect((await getOrderView(id)).order.status).toBe('new');
+    await expect(createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 1, unitPrice: 1, fromStockQty: 1 }] })).rejects.toThrow(/Kho dư chỉ còn 0/);
   });
 
-  it('bấm Hoàn tất khi còn nợ: phải chọn xoá nợ (ghi vào giảm giá)', async () => {
-    const id = await createStockOrder({
-      customerId: s.customerId,
-      items: [{ productId: s.productId, qty: 1, unitPrice: 350000 }],
-      payment: { amount: 340000, kind: 'payment', method: 'transfer' },
-    });
-    await setOrderStatus(id, 'delivered');
-    await expect(setOrderStatus(id, 'completed')).rejects.toThrow(/chưa thu/);
-    await setOrderStatus(id, 'completed', { writeOffRemaining: true });
+  it('sửa sản phẩm của đơn: trả kho cũ rồi lấy lại', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 2, unitPrice: 350000, fromStockQty: 2 }] });
+    await updateOrder(id, { items: [{ productId: s.omega, qty: 3, unitPrice: 350000, fromStockQty: 1 }] });
+    expect(await stockOf(s.omega)).toBe(1);
+    expect((await getOrderView(id)).order.status).toBe('new');
+  });
+});
+
+describe('trạng thái & tiền', () => {
+  beforeEach(resetDb);
+
+  it('đổi trạng thái hàng loạt: chỉ tiến/lùi một bước', async () => {
+    const s = await seedBasic();
+    const a = await createOrder({ customerId: s.customerId, items: [{ productId: s.vitD, qty: 1, unitPrice: 250000 }] });
+    const b = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 1, unitPrice: 350000, fromStockQty: 1 }] });
+    const r = await setOrdersStatus([a, b], 'sent');
+    expect(r.changed).toBe(1); // b: ready → sent
+    expect(r.skipped.map((x) => x.id)).toEqual([a]);
+    await setOrdersStatus([b], 'ready');
+    expect((await db.orders.get(b)).status).toBe('ready');
+  });
+
+  it('đối soát COD: ghi đúng số còn lại rồi Hoàn tất', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 1, unitPrice: 350000, fromStockQty: 1 }], shippingFee: 30000, payment: { amount: 100000, kind: 'deposit' } });
+    await setOrdersStatus([id], 'sent');
+    expect(await recordCod([id], { date: '2026-12-10' })).toBe(1);
     const v = await getOrderView(id);
     expect(v.order.status).toBe('completed');
-    expect(v.order.discount).toBe(10000);
-    expect(v.totals.remaining).toBe(0);
+    expect(v.payments.find((p) => p.kind === 'cod').amount).toBe(280000);
+    expect(v.totals.cod).toBe(0);
   });
 
-  it('quay lại trạng thái Mới thì xoá ngày giao', async () => {
-    const id = await createStockOrder({ customerId: s.customerId, items: [{ productId: s.productId, qty: 1, unitPrice: 1 }] });
-    await setOrderStatus(id, 'delivered');
-    await setOrderStatus(id, 'new');
-    expect((await db.orders.get(id)).deliveredAt).toBe(null);
+  it('ghi COD tay đủ tiền cho đơn đã gửi → tự Hoàn tất', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 1, unitPrice: 350000, fromStockQty: 1 }] });
+    await setOrdersStatus([id], 'sent');
+    await addPayment({ orderId: id, amount: 350000, kind: 'cod' });
+    expect((await db.orders.get(id)).status).toBe('completed');
   });
+});
 
-  it('huỷ đơn, giữ lại một phần làm phí', async () => {
-    const id = await createStockOrder({
-      customerId: s.customerId,
-      items: [{ productId: s.productId, qty: 1, unitPrice: 350000 }],
-      payment: { amount: 100000, kind: 'deposit', method: 'transfer' },
-    });
-    await expect(cancelStockOrder(id, { refundAmount: 200000 })).rejects.toThrow();
-    await cancelStockOrder(id, { refundAmount: 70000, reason: 'Khách đổi ý' });
+describe('huỷ đơn / hàng hoàn', () => {
+  beforeEach(resetDb);
+
+  it('huỷ đơn Mới: hoàn cọc, hàng lấy từ kho dư trả về kho', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 3, unitPrice: 350000, fromStockQty: 2 }], payment: { amount: 300000, kind: 'deposit' } });
+    expect(await stockOf(s.omega)).toBe(0);
+    await cancelOrder(id, { refundAmount: 300000 });
     const v = await getOrderView(id);
     expect(v.order.status).toBe('cancelled');
-    expect(v.order.cancel.retainedFee).toBe(30000);
-    expect(v.totals.profit).toBe(30000);
-    expect(v.totals.remaining).toBe(0);
+    expect(v.totals.paid).toBe(0);
+    expect(await stockOf(s.omega)).toBe(2);
   });
 
-  it('không huỷ được đơn đã giao (giai đoạn 1)', async () => {
-    const id = await createStockOrder({ customerId: s.customerId, items: [{ productId: s.productId, qty: 1, unitPrice: 1 }] });
-    await setOrderStatus(id, 'delivered');
-    await expect(cancelStockOrder(id)).rejects.toThrow();
+  it('huỷ đơn đã có hàng, giữ cọc làm phí: hàng về kho với giá vốn của đơn, lời = tiền giữ lại', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 2, unitPrice: 350000, fromStockQty: 2 }], payment: { amount: 200000, kind: 'deposit' } });
+    await db.products.update(s.omega, { lastCost: 999 });
+    await cancelOrder(id, { refundAmount: 50000 });
+    const p = await db.products.get(s.omega);
+    expect(p.stockQty).toBe(2);
+    expect(p.lastCost).toBe(300000);
+    expect((await getOrderView(id)).totals.profit).toBe(150000);
   });
 
-  it('không sửa sản phẩm của đơn đã giao, nhưng sửa giảm giá được', async () => {
-    const id = await createStockOrder({ customerId: s.customerId, items: [{ productId: s.productId, qty: 1, unitPrice: 100000 }] });
-    await setOrderStatus(id, 'delivered');
-    await expect(
-      updateStockOrder(id, { customerId: s.customerId, items: [{ productId: s.productId, qty: 2, unitPrice: 1 }] }),
-    ).rejects.toThrow();
-    await updateStockOrder(id, { customerId: s.customerId, discount: 5000 });
-    expect((await getOrderView(id)).totals.total).toBe(95000);
-  });
-
-  it('hoàn tiền dư', async () => {
-    const id = await createStockOrder({
-      customerId: s.customerId,
-      items: [{ productId: s.productId, qty: 1, unitPrice: 100000 }],
-      payment: { amount: 150000, kind: 'payment', method: 'cash' },
-    });
-    expect((await getOrderView(id)).totals.overpaid).toBe(50000);
-    await refundOverpaid(id, { method: 'cash' });
+  it('hàng hoàn: hàng về kho, ghi phí ship hoàn là chi phí', async () => {
+    const s = await seedBasic();
+    const id = await createOrder({ customerId: s.customerId, items: [{ productId: s.omega, qty: 1, unitPrice: 350000, fromStockQty: 1 }], shippingFee: 30000, payment: { amount: 100000, kind: 'deposit' } });
+    await setOrdersStatus([id], 'sent');
+    await cancelOrder(id, { returned: true, returnShipFee: 20000, refundAmount: 0 });
     const v = await getOrderView(id);
-    expect(v.totals.overpaid).toBe(0);
-    expect(v.totals.paid).toBe(100000);
-  });
-
-  it('không cho hoàn nhiều hơn số đã trả', async () => {
-    const id = await createStockOrder({ customerId: s.customerId, items: [{ productId: s.productId, qty: 1, unitPrice: 100000 }] });
-    await expect(addPayment({ orderId: id, amount: 1, kind: 'refund', method: 'cash' })).rejects.toThrow();
+    expect(v.order.cancelReason).toBe('returned');
+    expect(await stockOf(s.omega)).toBe(2);
+    expect(v.totals.profit).toBe(100000 - 30000 - 20000);
+    await expect(cancelOrder(id)).rejects.toThrow(/đã huỷ/);
   });
 });

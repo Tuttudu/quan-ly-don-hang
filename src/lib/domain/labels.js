@@ -1,39 +1,32 @@
 // Mã nội bộ (tiếng Anh) → nhãn hiển thị (tiếng Việt).
 
-export const ORDER_TYPE = { stock: 'Hàng sẵn', proxy: 'Mua hộ' };
-
 export const ORDER_STATUS = {
   new: 'Mới',
-  deposited: 'Đã cọc',
   purchased: 'Đã đặt mua',
-  shipping: 'Đang về',
-  arrived: 'Đã về',
-  delivered: 'Đã giao',
+  ready: 'Đã có hàng',
+  sent: 'Đã gửi SPX',
   completed: 'Hoàn tất',
   cancelled: 'Đã huỷ',
 };
 
-// Luồng trạng thái theo loại đơn
-export const STATUS_FLOW = {
-  stock: ['new', 'delivered', 'completed'],
-  proxy: ['new', 'deposited', 'purchased', 'shipping', 'arrived', 'delivered', 'completed'],
+// Luồng trạng thái chính (không gồm Đã huỷ)
+export const STATUS_FLOW = ['new', 'purchased', 'ready', 'sent', 'completed'];
+
+export const PAYMENT_KIND = { deposit: 'Cọc', payment: 'Thanh toán', cod: 'COD', refund: 'Hoàn tiền' };
+
+export const SHIPPING_PAID_BY = { customer: 'Khách trả', me: 'Mình trả' };
+
+export const CANCEL_REASON = { cancel: 'Huỷ đơn', returned: 'Hàng hoàn' };
+
+export const STOCK_MOVE = {
+  batch: 'Nhận dư từ đợt mua',
+  order: 'Lấy cho đơn',
+  release: 'Trả lại từ đơn (sửa đơn)',
+  cancel: 'Đơn huỷ — hàng về kho',
+  return: 'Hàng hoàn — về kho',
+  adjust: 'Điều chỉnh tay',
 };
 
-export const ITEM_SOURCE = { stock: 'Lấy từ kho', proxy: 'Mua hộ' };
+export const BATCH_STATUS = { ordered: 'Đang chờ hàng', received: 'Đã nhận hàng' };
 
-// Đơn mua hộ chưa đặt mua (cần nhắn bạn bên Mỹ mua)
-export const PROXY_TO_BUY_STATUSES = ['new', 'deposited'];
-
-export const PAYMENT_KIND = { deposit: 'Cọc', payment: 'Thanh toán', refund: 'Hoàn tiền' };
-export const PAYMENT_METHOD = { transfer: 'Chuyển khoản', cash: 'Tiền mặt', cod: 'COD' };
-
-export const LOT_SOURCE = { manual: 'Nhập tay', shipment: 'Mua thêm từ chuyến', return: 'Hàng hoàn từ đơn' };
-export const LOT_STATUS = { available: 'Có sẵn', incoming: 'Đang về' };
-
-export const SHIPPING_PAID_BY = { customer: 'Khách trả', me: 'Mình chịu' };
-
-export function lotSourceLabel(lot) {
-  if (lot.sourceType === 'return' && lot.sourceOrderId) return `Hàng hoàn từ đơn #${lot.sourceOrderId}`;
-  if (lot.sourceType === 'shipment' && lot.sourceShipmentCode) return `Mua thêm từ chuyến ${lot.sourceShipmentCode}`;
-  return LOT_SOURCE[lot.sourceType] || 'Nhập tay';
-}
+export const SHIP_SPLIT = { qty: 'Theo số lượng', weight: 'Theo cân nặng' };

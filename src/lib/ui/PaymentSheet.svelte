@@ -5,7 +5,7 @@
   import DateField from './DateField.svelte';
   import Seg from './Seg.svelte';
   import { addPayment, updatePayment, deletePayment } from '../domain/orders.js';
-  import { PAYMENT_KIND, PAYMENT_METHOD } from '../domain/labels.js';
+  import { PAYMENT_KIND } from '../domain/labels.js';
   import { todayISO, formatVnd } from '../domain/format.js';
   import { toast, toastError, confirmDialog } from './feedback.svelte.js';
 
@@ -14,7 +14,6 @@
 
   let amount = $state(0);
   let kind = $state('payment');
-  let method = $state('transfer');
   let date = $state(todayISO());
   let note = $state('');
   let busy = $state(false);
@@ -24,13 +23,11 @@
     if (payment) {
       amount = payment.amount;
       kind = payment.kind;
-      method = payment.method;
       date = payment.date;
       note = payment.note || '';
     } else {
       amount = suggest > 0 ? suggest : 0;
       kind = defaultKind;
-      method = 'transfer';
       date = todayISO();
       note = '';
     }
@@ -39,8 +36,8 @@
   async function save() {
     busy = true;
     try {
-      if (payment) await updatePayment(payment.id, { amount, kind, method, date, note });
-      else await addPayment({ orderId, amount, kind, method, date, note });
+      if (payment) await updatePayment(payment.id, { amount, kind, date, note });
+      else await addPayment({ orderId, amount, kind, date, note });
       toast(payment ? 'Đã sửa giao dịch' : `Đã ghi ${PAYMENT_KIND[kind].toLowerCase()} ${formatVnd(amount)}`);
       open = false;
     } catch (e) {
@@ -65,7 +62,6 @@
 <Sheet bind:open title={payment ? 'Sửa giao dịch' : 'Ghi tiền'}>
   <div class="field"><Seg bind:value={kind} options={PAYMENT_KIND} /></div>
   <label class="field"><span class="label">Số tiền</span><MoneyInput bind:value={amount} /></label>
-  <div class="field"><span class="label">Hình thức</span><Seg bind:value={method} options={PAYMENT_METHOD} /></div>
   <label class="field"><span class="label">Ngày</span><DateField bind:value={date} /></label>
   <label class="field"><span class="label">Ghi chú</span><input class="input" bind:value={note} autocomplete="off" /></label>
   {#snippet footer()}

@@ -289,9 +289,19 @@ a.row:active {
   color: var(--info);
 }
 
-.chip.s-delivered {
+.chip.s-purchased {
+  background: #ece3f6;
+  color: #5b3a8c;
+}
+
+.chip.s-ready {
   background: var(--accent-soft);
   color: var(--accent);
+}
+
+.chip.s-sent {
+  background: var(--primary-soft);
+  color: var(--primary);
 }
 
 .chip.s-completed {
@@ -731,4 +741,44 @@ textarea.input {
   height: 1px;
   background: var(--line);
   margin: 10px 0;
+}
+
+/* ---------- Dòng có ô tích ---------- */
+.pick-row {
+  align-items: flex-start;
+  cursor: pointer;
+}
+.pick-row input[type='checkbox'],
+.check {
+  width: 22px;
+  height: 22px;
+  margin: 2px 4px 0 0;
+  flex: none;
+  accent-color: var(--primary);
+}
+
+/* Thanh thao tác khi chọn nhiều */
+.select-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--nav-h) + var(--safe-bottom));
+  z-index: 45;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  box-shadow: 0 -6px 20px rgba(0, 0, 0, 0.08);
+  padding: 10px calc(var(--safe-right) + 16px) 10px calc(var(--safe-left) + 16px);
+}
+.select-bar .inner {
+  max-width: 680px;
+  margin: 0 auto;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.select-bar .btn {
+  flex: 1;
+}
+.pad-bottom {
+  height: 90px;
 }

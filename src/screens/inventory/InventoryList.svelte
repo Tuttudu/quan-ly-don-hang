@@ -1,73 +1,43 @@
 <script>
+  // Kho dư: sản phẩm có tồn > 0, số lượng, giá vốn gần nhất, số ngày tồn.
   import Page from '../../lib/ui/Page.svelte';
-  import SearchBox from '../../lib/ui/SearchBox.svelte';
   import Icon from '../../lib/ui/Icon.svelte';
+  import ProductPicker from '../../lib/ui/ProductPicker.svelte';
+  import { db } from '../../lib/db/db.js';
   import { useLive } from '../../lib/live.svelte.js';
-  import { getInventory } from '../../lib/domain/inventory.js';
-  import { getSettings } from '../../lib/domain/settings.js';
-  import { formatVnd, matchesSearch } from '../../lib/domain/format.js';
+  import { stockRows } from '../../lib/domain/stock.js';
+  import { formatVnd, formatDate } from '../../lib/domain/format.js';
   import { navigate } from '../../lib/router.svelte.js';
 
-  let q = $state('');
-  let onlyWarn = $state(false);
-
-  const inv = useLive(async () => {
-    const s = await getSettings();
-    return { rows: await getInventory(s), settings: s };
-  }, { rows: [], settings: null });
-
-  const shown = $derived(
-    inv.value.rows.filter(
-      (r) => (!onlyWarn || r.hasStale || r.hasExpiring) && matchesSearch([r.product.name, r.product.brand, r.product.spec], q),
-    ),
-  );
-  const totalValue = $derived(inv.value.rows.reduce((s, r) => s + r.totalValue, 0));
-  const totalQty = $derived(inv.value.rows.reduce((s, r) => s + r.totalQty, 0));
-  const warnCount = $derived(inv.value.rows.filter((r) => r.hasStale || r.hasExpiring).length);
+  const rows = useLive(async () => stockRows(await db.products.toArray()), []);
+  const totalQty = $derived(rows.value.reduce((s, r) => s + r.qty, 0));
+  const totalValue = $derived(rows.value.reduce((s, r) => s + (r.value || 0), 0));
+  let pick = $state(false);
 </script>
 
-<Page title="Kho">
-  <div class="stat-grid">
-    <div class="stat"><div class="s-label">Giá trị tồn kho</div><div class="s-value num">{formatVnd(totalValue)}</div></div>
-    <div class="stat"><div class="s-label">Số lượng</div><div class="s-value num">{totalQty} <span class="small muted">/ {inv.value.rows.length} SP</span></div></div>
-  </div>
-  <SearchBox bind:value={q} placeholder="Tìm sản phẩm trong kho" />
-  {#if warnCount}
-    <div class="filters">
-      <button class:on={!onlyWarn} onclick={() => (onlyWarn = false)}>Tất cả</button>
-      <button class:on={onlyWarn} onclick={() => (onlyWarn = true)}>Cần chú ý ({warnCount})</button>
+<Page title="Kho dư">
+  {#if rows.value.length}
+    <div class="stat-grid">
+      <div class="stat"><div class="s-label">Tổng tồn</div><div class="s-value num">{totalQty} món</div></div>
+      <div class="stat"><div class="s-label">Giá trị (giá vốn)</div><div class="s-value num">{formatVnd(totalValue)}</div></div>
     </div>
-  {/if}
-
-  {#if shown.length}
     <div class="list">
-      {#each shown as r (r.product.id)}
-        <button class="row" onclick={() => navigate(`/inventory/product/${r.product.id}`)}>
+      {#each rows.value as r (r.product.id)}
+        <button class="row" onclick={() => navigate(`/inventory/${r.product.id}`)}>
           <div class="row-main">
             <div class="row-title">{r.product.name}</div>
-            <div class="row-sub">{r.product.spec ? `${r.product.spec} · ` : ''}{r.lots.length} lô · vốn TB {formatVnd(r.avgCost)}</div>
-            {#if r.hasStale || r.hasExpiring || r.incomingQty}
-              <div class="hstack" style="margin-top:4px;flex-wrap:wrap;gap:6px">
-                {#if r.hasExpiring}<span class="chip danger">Sắp hết hạn</span>{/if}
-                {#if r.hasStale}<span class="chip warn">Tồn lâu</span>{/if}
-                {#if r.incomingQty}<span class="chip">Đang về {r.incomingQty}</span>{/if}
-              </div>
-            {/if}
+            <div class="row-sub">{[r.product.spec, r.unitCost != null ? `vốn ${formatVnd(r.unitCost)}/cái` : 'chưa có giá vốn'].filter(Boolean).join(' · ')}</div>
+            {#if r.days != null}<div class="row-sub" class:accent-text={r.days > 30}>Tồn {r.days} ngày (nhập {formatDate(r.product.lastStockInAt)})</div>{/if}
           </div>
-          <div class="row-end">
-            <div class="num" style="font-weight:750;font-size:18px">{r.totalQty}</div>
-            <div class="small muted num">{formatVnd(r.totalValue)}</div>
-          </div>
+          <div class="row-end"><div class="num" style="font-weight:750;font-size:19px">{r.qty}</div></div>
           <span class="chev"><Icon name="chev" /></span>
         </button>
       {/each}
     </div>
-  {:else if inv.loaded}
-    <div class="empty">
-      <div class="big">📦</div>
-      {#if inv.value.rows.length}Không có sản phẩm phù hợp.{:else}Kho đang trống. Bấm <b>+</b> để nhập lô hàng.{/if}
-    </div>
+  {:else if rows.loaded}
+    <div class="empty"><div class="big">📦</div>Kho dư đang trống.<p class="small">Hàng dư từ đợt mua, đơn huỷ và hàng hoàn sẽ tự vào đây.</p></div>
   {/if}
-
-  <button class="fab" aria-label="Nhập lô hàng" onclick={() => navigate('/inventory/new-lot')}>+</button>
+  <button class="btn block" style="margin-top:12px" onclick={() => (pick = true)}><Icon name="plus" size={20} /> Nhập / điều chỉnh tay</button>
 </Page>
+
+<ProductPicker bind:open={pick} onpick={(p) => navigate(`/inventory/${p.id}?adjust=1`)} title="Chọn sản phẩm" />
