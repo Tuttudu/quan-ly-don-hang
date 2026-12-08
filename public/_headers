@@ -1,0 +1,13 @@
+# Cloudflare Pages — header cache.
+# Service worker và trang chính luôn kiểm tra bản mới, để cập nhật app không bị kẹt bản cũ.
+/sw.js
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/
+  Cache-Control: no-cache
+/manifest.webmanifest
+  Cache-Control: no-cache
+# File trong assets/ có mã băm trong tên → cache lâu dài an toàn
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
